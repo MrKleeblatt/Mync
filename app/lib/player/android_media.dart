@@ -106,6 +106,7 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   void _publishState() {
     if (player.playing != _lastPlaying) {
       logInfo('Mediensitzung: ${player.playing ? 'spielt' : 'pausiert'}');
+      unawaited(_keepAwake(player.playing));
       if (player.playing) {
         _pausedByFocus = false;
         unawaited(_requestFocus());
@@ -144,6 +145,15 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   }
 
   // ─── Diagnose, Akku ───────────────────────────────────────────────────
+
+  /// CPU wach halten, solange gespielt wird (MediaHelper.kt).
+  Future<void> _keepAwake(bool on) async {
+    try {
+      await _media.invokeMethod('keepAwake', on);
+    } catch (e, st) {
+      logError('Wake-Lock ${on ? 'holen' : 'freigeben'} fehlgeschlagen', e, st);
+    }
+  }
 
   String? _lastDiagnosis;
 

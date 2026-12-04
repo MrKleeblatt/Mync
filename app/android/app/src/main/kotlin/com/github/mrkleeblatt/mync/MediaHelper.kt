@@ -34,6 +34,24 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
     private var request: AudioFocusRequest? = null
     private var hasFocus = false
 
+    /**
+     * Wake-Lock während der Wiedergabe (wie Musikplayer mit ExoPlayer):
+     * Ohne ihn darf Android bei ausgeschaltetem Bildschirm die CPU schlafen
+     * legen – mpv bekommt dann keine Daten mehr nach, die Wiedergabe bricht ab.
+     */
+    private val wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mync:wiedergabe")
+        .apply { setReferenceCounted(false) }
+
+    @SuppressLint("WakelockTimeout")
+    private fun keepAwake(on: Boolean) {
+        if (on) {
+            if (!wake.isHeld) wake.acquire()
+        } else if (wake.isHeld) {
+            wake.release()
+        }
+    }
+
     private val listener = AudioManager.OnAudioFocusChangeListener { change ->
         val what = when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> "gain"
@@ -51,6 +69,10 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
             "requestFocus" -> result.success(requestFocus())
             "abandonFocus" -> {
                 abandonFocus()
+                result.success(null)
+            }
+            "keepAwake" -> {
+                keepAwake(call.arguments as Boolean)
                 result.success(null)
             }
             "diagnose" -> result.success(diagnose())
