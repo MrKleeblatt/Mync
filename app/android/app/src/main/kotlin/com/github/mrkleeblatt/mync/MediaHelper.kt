@@ -154,7 +154,30 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
             "backgroundRestricted" to if (Build.VERSION.SDK_INT >= 28) {
                 am.isBackgroundRestricted
             } else false,
+            "logcat" to if (service?.foreground == true && media > 0) null else logcat(),
         )
+    }
+
+    /**
+     * Auszug aus dem Android-Protokoll dieses Prozesses (eine App darf ihr
+     * eigenes lesen): Zeilen zu Wiedergabedienst, Vordergrund und Fehlern –
+     * dort steht, warum die Benachrichtigung nicht erscheint.
+     */
+    private fun logcat(): String = try {
+        val p = ProcessBuilder(
+            "logcat", "-d", "-t", "2000", "-v", "time",
+            "--pid=${android.os.Process.myPid()}",
+        ).redirectErrorStream(true).start()
+        val keys = listOf(
+            "AudioService", "audioservice", "ForegroundService", "startForeground",
+            "Notification", "MediaSession", "Exception", "\tat ", "Caused by",
+        )
+        val lines = p.inputStream.bufferedReader().readLines()
+            .filter { l -> keys.any { l.contains(it, ignoreCase = true) } }
+        p.destroy()
+        lines.takeLast(40).joinToString("\n")
+    } catch (e: Exception) {
+        "logcat nicht lesbar: $e"
     }
 
     /** Fragt, ob mync von der Akku-Optimierung ausgenommen werden darf. */

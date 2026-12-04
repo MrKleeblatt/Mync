@@ -51,6 +51,11 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
         ),
       );
       slow.cancel();
+      // audio_service fängt Fehler beim Anzeigen der Benachrichtigung bzw.
+      // beim Wechsel in den Vordergrund ab und meldet sie nur hier
+      AudioService.asyncError.listen(
+        (e) => logError('Mediensitzung (audio_service): $e'),
+      );
       h._attach();
       logInfo('Mediensitzung bereit');
       return h;
@@ -183,7 +188,12 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
       if (problems.isEmpty) {
         logInfo(text);
       } else {
-        logWarning('$text – Rohdaten: $d');
+        final raw = Map.of(d)..remove('logcat');
+        logWarning('$text – Rohdaten: $raw');
+        final lc = d['logcat'] as String?;
+        if (lc != null && lc.trim().isNotEmpty) {
+          logWarning('Android-Protokoll (Auszug):\n$lc');
+        }
       }
     } catch (e, st) {
       logError('Mediensitzung prüfen fehlgeschlagen', e, st);
