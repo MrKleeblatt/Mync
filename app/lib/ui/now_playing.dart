@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/mync_core.dart';
+import '../library/library.dart';
 import '../library/lrc.dart';
 import '../library/track.dart';
 import '../player/player_controller.dart';
@@ -1284,9 +1285,9 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               SizedBox(width: 360, child: _VolumeSlider(player: player)),
           ],
         );
-        // Antippen des Bildes zeigt den Liedtext
-        final cover = GestureDetector(
-          onTap: t == null ? null : () => _show(_Panel.lyrics),
+        // Antippen des Bildes zeigt den Liedtext (nur, wenn es welchen gibt)
+        Widget coverOf({required bool lyrics}) => GestureDetector(
+          onTap: lyrics ? () => _show(_Panel.lyrics) : null,
           child: _CoverSlot(
             child: CoverArt(
               track: t,
@@ -1297,20 +1298,41 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           ),
         );
         // Liedtext: Antippen einer Zeile springt im Lied; seitlich wischen
-        // blättert zurück zum Bild
+        // blättert zwischen Bild und Text – nur, wenn es Liedtext gibt (der
+        // Knopf unten öffnet ihn trotzdem, etwa zum Anlegen)
         final art = SizedBox(
           width: wide ? coverSize * 1.2 : size.width - 48,
           height: coverSize,
           child: t == null
-              ? Center(child: cover)
-              : PageView(
-                  controller: _pages,
-                  onPageChanged: (i) =>
-                      setState(() => _panel = _Panel.values[i]),
-                  children: [
-                    Center(child: cover),
-                    LyricsView(track: t, controller: player),
-                  ],
+              ? Center(child: coverOf(lyrics: false))
+              // neu nachsehen, wenn sich Liedtexte ändern (Editor)
+              : ListenableBuilder(
+                  listenable: context.library,
+                  builder: (context, _) => FutureBuilder<Lyrics?>(
+                    future: loadLyrics(context.library, t),
+                    builder: (context, snap) {
+                      final has = snap.data != null;
+                      return PageView(
+                        controller: _pages,
+                        physics: has
+                            ? null
+                            : const NeverScrollableScrollPhysics(),
+                        onPageChanged: (i) =>
+                            setState(() => _panel = _Panel.values[i]),
+                        children: [
+                          Center(
+                            child: _LyricsPeek(
+                              show: has,
+                              pages: _pages,
+                              radius: Platform.isLinux ? 16 : 2,
+                              child: coverOf(lyrics: has),
+                            ),
+                          ),
+                          LyricsView(track: t, controller: player),
+                        ],
+                      );
+                    },
+                  ),
                 ),
         );
         // Linux: ruhiger Nebel hinter dem Wiedergabebildschirm
@@ -1393,6 +1415,55 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
 }
 
 enum _Panel { cover, lyrics }
+
+/// Gibt es Liedtext, schauen rechts hinter dem Cover zwei Blätter hervor –
+/// als läge der Text dahinter; beim Umblättern verschwinden sie.
+class _LyricsPeek extends StatelessWidget {
+  const _LyricsPeek({
+    required this.show,
+    required this.pages,
+    required this.radius,
+    required this.child,
+  });
+  final bool show;
+  final PageController pages;
+  final double radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!show) return child;
+    return AnimatedBuilder(
+      animation: pages,
+      child: child,
+      builder: (context, child) {
+        final page = pages.hasClients && pages.position.haveDimensions
+            ? pages.page ?? 0
+            : 0.0;
+        final o = (1 - page).clamp(0.0, 1.0);
+        Widget sheet(double out, double inset, double alpha) => Positioned(
+          top: inset,
+          bottom: inset,
+          right: -out * o,
+          left: out * o,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: alpha * o),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.12 * o),
+              ),
+            ),
+          ),
+        );
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [sheet(20, 18, 0.06), sheet(10, 9, 0.12), child!],
+        );
+      },
+    );
+  }
+}
 
 /// Android: das Cover stark verwischt und abgedunkelt hinter dem
 /// Wiedergabebildschirm (wie Musicolet) – unter Linux bleibt der Nebel.
@@ -1673,6 +1744,33 @@ class _ChapterSheetState extends State<_ChapterSheet> {
   }
 }
 
+/// Liedtext eines Titels (`.lrc` daneben, sonst aus den Tags), je Titel und
+/// Stand der Liedtexte nur einmal gelesen – auch der Wiedergabebildschirm
+/// fragt danach (umblättern nur mit Liedtext).
+Future<Lyrics?> loadLyrics(Library lib, Track t) {
+  final key = '${t.path}#${lib.lyricsVersion}';
+  if (_lyricsCache.length > 50) _lyricsCache.clear();
+  return _lyricsCache[key] ??= _readLyrics(lib, t);
+}
+
+final _lyricsCache = <String, Future<Lyrics?>>{};
+
+Future<Lyrics?> _readLyrics(Library lib, Track t) async {
+  final lrc = await MusicFs.tryReadString(
+    lib.abs('${t.folder.isEmpty ? '' : '${t.folder}/'}${t.baseName}.lrc'),
+  );
+  if (lrc != null) {
+    final l = Lyrics.parse(lrc);
+    if (l != null) return l;
+  }
+  try {
+    final tags = await readTags(lib.abs(t.path));
+    return Lyrics.parse(tags.fields['lyrics']?.join('\n'));
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Lyrics: `.lrc` neben der Datei (bevorzugt) oder eingebettet.
 /// Synchronisierte Lyrics laufen mit; Antippen einer Zeile springt dorthin.
 class LyricsView extends StatefulWidget {
@@ -1691,22 +1789,7 @@ class _LyricsViewState extends State<LyricsView> {
   final _scroll = ScrollController();
   int _lastIndex = -2;
 
-  Future<Lyrics?> _load(Track t) async {
-    final lib = context.library;
-    final lrc = await MusicFs.tryReadString(
-      lib.abs('${t.folder.isEmpty ? '' : '${t.folder}/'}${t.baseName}.lrc'),
-    );
-    if (lrc != null) {
-      final l = Lyrics.parse(lrc);
-      if (l != null) return l;
-    }
-    try {
-      final tags = await readTags(lib.abs(t.path));
-      return Lyrics.parse(tags.fields['lyrics']?.join('\n'));
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<Lyrics?> _load(Track t) => loadLyrics(context.library, t);
 
   @override
   Widget build(BuildContext context) {
