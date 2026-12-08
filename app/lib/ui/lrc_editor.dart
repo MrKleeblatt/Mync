@@ -82,7 +82,6 @@ class _LrcEditorState extends State<LrcEditor> {
       _target = _lines!.indexWhere((l) => l.time == null);
       if (_target < 0) _target = 0;
     });
-    if (_lines!.isEmpty) await _editText();
   }
 
   bool get _isCurrent => context.player.queue.current == widget.track.path;
@@ -139,6 +138,120 @@ class _LrcEditorState extends State<LrcEditor> {
         curve: Curves.easeOut,
       );
     });
+  }
+
+  /// Zeilen einzeln hinzufügen: Das Feld bleibt nach jeder Zeile offen
+  /// (Eingabe = nächste Zeile), neue Zeilen kommen hinter die gewählte.
+  Future<void> _addLines() async {
+    final ctrl = TextEditingController();
+    final field = FocusNode();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        void add() {
+          final text = ctrl.text.trim();
+          if (text.isEmpty) return;
+          setState(() {
+            final lines = _lines ??= [];
+            final at = lines.isEmpty ? 0 : _target + 1;
+            lines.insert(at, LrcDraftLine(text));
+            _target = at;
+          });
+          ctrl.clear();
+          field.requestFocus();
+          _reveal();
+        }
+
+        return AlertDialog(
+          title: const Text('Zeile hinzufügen'),
+          content: SizedBox(
+            width: 520,
+            child: TextField(
+              controller: ctrl,
+              focusNode: field,
+              autofocus: true,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                hintText: 'Text der Zeile',
+                helperText: 'Eingabe: nächste Zeile',
+              ),
+              // Feld bleibt offen und fokussiert für die nächste Zeile
+              onSubmitted: (_) => add(),
+              onEditingComplete: () {},
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Fertig'),
+            ),
+            FilledButton(onPressed: add, child: const Text('Hinzufügen')),
+          ],
+        );
+      },
+    );
+    // nicht sofort entsorgen: der Dialog blendet noch aus
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      ctrl.dispose();
+      field.dispose();
+    });
+    if (mounted) _focus.requestFocus();
+  }
+
+  /// Eine Zeile ändern oder löschen (ihr Zeitstempel bleibt erhalten).
+  Future<void> _editLine(int i) async {
+    final lines = _lines;
+    if (lines == null || i < 0 || i >= lines.length) return;
+    _select(i);
+    final ctrl = TextEditingController(text: lines[i].text);
+    final time = lines[i].time;
+    // null = abbrechen, '' = löschen, sonst neuer Text
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(time == null ? 'Zeile' : 'Zeile · ${_fmt(time)}'),
+            ),
+            IconButton(
+              tooltip: 'Zeile löschen',
+              onPressed: () => Navigator.pop(ctx, ''),
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 520,
+          child: TextField(
+            controller: ctrl,
+            autofocus: true,
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Übernehmen'),
+          ),
+        ],
+      ),
+    );
+    Future<void>.delayed(const Duration(seconds: 1), ctrl.dispose);
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.isEmpty) {
+        lines.removeAt(i);
+        _target = lines.isEmpty ? 0 : _target.clamp(0, lines.length - 1);
+      } else {
+        lines[i].text = result;
+      }
+    });
+    _focus.requestFocus();
   }
 
   Future<void> _editText() async {
@@ -334,8 +447,14 @@ class _LrcEditorState extends State<LrcEditor> {
                       '$timed / ${lines.length}',
                       style: theme.textTheme.bodySmall,
                     ),
+                    if (!narrow)
+                      IconButton(
+                        tooltip: 'Zeile hinzufügen',
+                        onPressed: _addLines,
+                        icon: const Icon(Icons.playlist_add),
+                      ),
                     IconButton(
-                      tooltip: 'Text',
+                      tooltip: 'Ganzen Text bearbeiten',
                       onPressed: _editText,
                       icon: const Icon(Icons.edit_note),
                     ),
@@ -343,65 +462,97 @@ class _LrcEditorState extends State<LrcEditor> {
                 ),
                 const Divider(height: 8),
                 Expanded(
-                  child: ListView.builder(
-                    controller: _scroll,
-                    itemCount: lines.length,
-                    itemExtent: _rowHeight,
-                    itemBuilder: (context, i) {
-                      final l = lines[i];
-                      final active = i == _target;
-                      return Material(
-                        color: active
-                            ? theme.colorScheme.primaryContainer
-                            : Colors.transparent,
-                        child: InkWell(
-                          onTap: () => _select(i),
-                          child: Row(
+                  // noch kein Text: Zeilen einzeln oder alles auf einmal
+                  child: lines.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(
-                                width: 96,
-                                child: TextButton(
-                                  onPressed: l.time == null || !_isCurrent
-                                      ? null
-                                      : () => player.seek(l.time!),
-                                  child: Text(
-                                    l.time == null ? '–' : _fmt(l.time!),
-                                    style: const TextStyle(
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                              Text(
+                                'Noch kein Text',
+                                style: theme.textTheme.titleMedium,
                               ),
-                              Expanded(
-                                child: Text(
-                                  l.text,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: active
-                                      ? theme.textTheme.titleSmall
-                                      : theme.textTheme.bodyMedium,
-                                ),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: _addLines,
+                                icon: const Icon(Icons.playlist_add),
+                                label: const Text('Zeile hinzufügen'),
                               ),
-                              if (active && l.time != null) ...[
-                                IconButton(
-                                  tooltip: '0,1 s früher (−)',
-                                  onPressed: () => _shift(-100),
-                                  icon: const Icon(Icons.remove),
-                                ),
-                                IconButton(
-                                  tooltip: '0,1 s später (+)',
-                                  onPressed: () => _shift(100),
-                                  icon: const Icon(Icons.add),
-                                ),
-                              ],
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed: _editText,
+                                icon: const Icon(Icons.edit_note),
+                                label: const Text('Ganzen Text einfügen'),
+                              ),
                             ],
                           ),
+                        )
+                      : ListView.builder(
+                          controller: _scroll,
+                          itemCount: lines.length,
+                          itemExtent: _rowHeight,
+                          itemBuilder: (context, i) {
+                            final l = lines[i];
+                            final active = i == _target;
+                            return Material(
+                              color: active
+                                  ? theme.colorScheme.primaryContainer
+                                  : Colors.transparent,
+                              child: InkWell(
+                                onTap: () => _select(i),
+                                onLongPress: () => _editLine(i),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 96,
+                                      child: TextButton(
+                                        onPressed: l.time == null || !_isCurrent
+                                            ? null
+                                            : () => player.seek(l.time!),
+                                        child: Text(
+                                          l.time == null ? '–' : _fmt(l.time!),
+                                          style: const TextStyle(
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        l.text,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: active
+                                            ? theme.textTheme.titleSmall
+                                            : theme.textTheme.bodyMedium,
+                                      ),
+                                    ),
+                                    if (active)
+                                      IconButton(
+                                        tooltip: 'Zeile bearbeiten',
+                                        onPressed: () => _editLine(i),
+                                        icon: const Icon(Icons.edit_outlined),
+                                      ),
+                                    if (active && l.time != null) ...[
+                                      IconButton(
+                                        tooltip: '0,1 s früher (−)',
+                                        onPressed: () => _shift(-100),
+                                        icon: const Icon(Icons.remove),
+                                      ),
+                                      IconButton(
+                                        tooltip: '0,1 s später (+)',
+                                        onPressed: () => _shift(100),
+                                        icon: const Icon(Icons.add),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
                 ),
                 const SizedBox(height: 8),
                 // auf dem Handy: „Zeit setzen“ antippen statt Tasten
@@ -448,6 +599,15 @@ class _LrcEditorState extends State<LrcEditor> {
                       const Spacer(),
                     ],
                     if (narrow) const SizedBox(height: 8),
+                    if (narrow)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: OutlinedButton.icon(
+                          onPressed: _addLines,
+                          icon: const Icon(Icons.playlist_add),
+                          label: const Text('Zeile hinzufügen'),
+                        ),
+                      ),
                     SegmentedButton<bool>(
                       segments: [
                         const ButtonSegment(value: false, label: Text('.lrc')),

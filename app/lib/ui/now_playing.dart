@@ -1025,7 +1025,13 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   /// blättert (folgt dem Finger), Knopf/Antippen des Covers ebenso.
   final _pages = PageController();
 
+  /// Für welchen Titel der Liedtext aufgeschlagen wurde: Wechselt der
+  /// Titel zu einem ohne Liedtext, geht es zurück zum Bild (sonst bliebe
+  /// „Keine Lyrics“ stehen). Bewusst geöffnet (zum Anlegen) bleibt er offen.
+  String? _lyricsFor;
+
   void _show(_Panel p) {
+    if (p == _Panel.lyrics) _lyricsFor = context.player.currentTrack?.path;
     setState(() => _panel = p);
     if (_pages.hasClients) {
       _pages.animateToPage(
@@ -1311,14 +1317,31 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                   builder: (context, _) => FutureBuilder<Lyrics?>(
                     future: loadLyrics(context.library, t),
                     builder: (context, snap) {
-                      final has = snap.data != null;
+                      // erst nach dem Laden entscheiden – sonst gälte kurz
+                      // noch das Ergebnis des vorigen Titels
+                      final ready =
+                          snap.connectionState == ConnectionState.done;
+                      final has = ready && snap.data != null;
+                      if (ready &&
+                          !has &&
+                          _panel == _Panel.lyrics &&
+                          _lyricsFor != t.path) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted || _panel != _Panel.lyrics) return;
+                          setState(() => _panel = _Panel.cover);
+                          if (_pages.hasClients) _pages.jumpToPage(0);
+                        });
+                      }
                       return PageView(
                         controller: _pages,
-                        physics: has
+                        // ohne Liedtext nicht umblättern – außer zurück
+                        physics: has || _panel == _Panel.lyrics
                             ? null
                             : const NeverScrollableScrollPhysics(),
-                        onPageChanged: (i) =>
-                            setState(() => _panel = _Panel.values[i]),
+                        onPageChanged: (i) => setState(() {
+                          _panel = _Panel.values[i];
+                          if (_panel == _Panel.lyrics) _lyricsFor = t.path;
+                        }),
                         children: [
                           Center(
                             child: _LyricsPeek(
