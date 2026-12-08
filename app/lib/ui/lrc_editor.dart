@@ -273,203 +273,254 @@ class _LrcEditorState extends State<LrcEditor> {
     final player = context.player;
     final lines = _lines;
     final timed = lines?.where((l) => l.time != null).length ?? 0;
-    return Focus(
-      focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: AlertDialog(
-        title: Text(widget.track.title),
-        content: SizedBox(
-          width: 680,
-          height: 520,
-          child: lines == null
-              ? const Center(child: CircularProgressIndicator())
-              : ListenableBuilder(
-                  listenable: player,
-                  builder: (context, _) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!_isCurrent)
-                        Card(
-                          color: theme.colorScheme.secondaryContainer,
-                          child: ListTile(
-                            title: const Text('Titel abspielen'),
-                            trailing: FilledButton.icon(
-                              onPressed: _playThis,
-                              icon: const Icon(Icons.play_arrow),
-                              label: const Text('Abspielen'),
-                            ),
-                          ),
-                        ),
-                      Row(
-                        children: [
-                          IconButton(
-                            tooltip: '5 s zurück',
-                            onPressed: _isCurrent
-                                ? () => player.seekRelative(
-                                    const Duration(seconds: -5),
-                                  )
-                                : null,
-                            icon: const Icon(Icons.replay_5),
-                          ),
-                          IconButton.filled(
-                            tooltip: 'Wiedergabe/Pause${keyHint('Leertaste')}',
-                            onPressed: _isCurrent ? player.playPause : null,
-                            icon: Icon(
-                              player.playing ? Icons.pause : Icons.play_arrow,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '5 s vor',
-                            onPressed: _isCurrent
-                                ? () => player.seekRelative(
-                                    const Duration(seconds: 5),
-                                  )
-                                : null,
-                            icon: const Icon(Icons.forward_5),
-                          ),
-                          const SizedBox(width: 8),
-                          StreamBuilder<Duration>(
-                            stream: player.player.stream.position,
-                            builder: (context, _) => Text(
-                              _isCurrent ? _fmt(player.position) : '--:--.--',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '$timed / ${lines.length}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          IconButton(
-                            tooltip: 'Text',
-                            onPressed: _editText,
-                            icon: const Icon(Icons.edit_note),
-                          ),
-                        ],
+    // Handy: ganzer Bildschirm statt eines zu schmalen Dialogs
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final Widget content = lines == null
+        ? const Center(child: CircularProgressIndicator())
+        : ListenableBuilder(
+            listenable: player,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!_isCurrent)
+                  Card(
+                    color: theme.colorScheme.secondaryContainer,
+                    child: ListTile(
+                      title: const Text('Titel abspielen'),
+                      trailing: FilledButton.icon(
+                        onPressed: _playThis,
+                        icon: const Icon(Icons.play_arrow),
+                        label: const Text('Abspielen'),
                       ),
-                      const Divider(height: 8),
-                      Expanded(
-                        child: ListView.builder(
-                          controller: _scroll,
-                          itemCount: lines.length,
-                          itemExtent: _rowHeight,
-                          itemBuilder: (context, i) {
-                            final l = lines[i];
-                            final active = i == _target;
-                            return Material(
-                              color: active
-                                  ? theme.colorScheme.primaryContainer
-                                  : Colors.transparent,
-                              child: InkWell(
-                                onTap: () => _select(i),
-                                child: Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 96,
-                                      child: TextButton(
-                                        onPressed: l.time == null || !_isCurrent
-                                            ? null
-                                            : () => player.seek(l.time!),
-                                        child: Text(
-                                          l.time == null ? '–' : _fmt(l.time!),
-                                          style: const TextStyle(
-                                            fontFeatures: [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: '5 s zurück',
+                      onPressed: _isCurrent
+                          ? () =>
+                                player.seekRelative(const Duration(seconds: -5))
+                          : null,
+                      icon: const Icon(Icons.replay_5),
+                    ),
+                    IconButton.filled(
+                      tooltip: 'Wiedergabe/Pause${keyHint('Leertaste')}',
+                      onPressed: _isCurrent ? player.playPause : null,
+                      icon: Icon(
+                        player.playing ? Icons.pause : Icons.play_arrow,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '5 s vor',
+                      onPressed: _isCurrent
+                          ? () =>
+                                player.seekRelative(const Duration(seconds: 5))
+                          : null,
+                      icon: const Icon(Icons.forward_5),
+                    ),
+                    const SizedBox(width: 8),
+                    StreamBuilder<Duration>(
+                      stream: player.player.stream.position,
+                      builder: (context, _) => Text(
+                        _isCurrent ? _fmt(player.position) : '--:--.--',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '$timed / ${lines.length}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    IconButton(
+                      tooltip: 'Text',
+                      onPressed: _editText,
+                      icon: const Icon(Icons.edit_note),
+                    ),
+                  ],
+                ),
+                const Divider(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    controller: _scroll,
+                    itemCount: lines.length,
+                    itemExtent: _rowHeight,
+                    itemBuilder: (context, i) {
+                      final l = lines[i];
+                      final active = i == _target;
+                      return Material(
+                        color: active
+                            ? theme.colorScheme.primaryContainer
+                            : Colors.transparent,
+                        child: InkWell(
+                          onTap: () => _select(i),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 96,
+                                child: TextButton(
+                                  onPressed: l.time == null || !_isCurrent
+                                      ? null
+                                      : () => player.seek(l.time!),
+                                  child: Text(
+                                    l.time == null ? '–' : _fmt(l.time!),
+                                    style: const TextStyle(
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
-                                    Expanded(
-                                      child: Text(
-                                        l.text,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: active
-                                            ? theme.textTheme.titleSmall
-                                            : theme.textTheme.bodyMedium,
-                                      ),
-                                    ),
-                                    if (active && l.time != null) ...[
-                                      IconButton(
-                                        tooltip: '0,1 s früher (−)',
-                                        onPressed: () => _shift(-100),
-                                        icon: const Icon(Icons.remove),
-                                      ),
-                                      IconButton(
-                                        tooltip: '0,1 s später (+)',
-                                        onPressed: () => _shift(100),
-                                        icon: const Icon(Icons.add),
-                                      ),
-                                    ],
-                                  ],
+                                  ),
                                 ),
                               ),
-                            );
-                          },
+                              Expanded(
+                                child: Text(
+                                  l.text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: active
+                                      ? theme.textTheme.titleSmall
+                                      : theme.textTheme.bodyMedium,
+                                ),
+                              ),
+                              if (active && l.time != null) ...[
+                                IconButton(
+                                  tooltip: '0,1 s früher (−)',
+                                  onPressed: () => _shift(-100),
+                                  icon: const Icon(Icons.remove),
+                                ),
+                                IconButton(
+                                  tooltip: '0,1 s später (+)',
+                                  onPressed: () => _shift(100),
+                                  icon: const Icon(Icons.add),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      // auf dem Handy: „Zeit setzen“ antippen statt Tasten
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // auf dem Handy: „Zeit setzen“ antippen statt Tasten
+                Flex(
+                  direction: narrow ? Axis.vertical : Axis.horizontal,
+                  crossAxisAlignment: narrow
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.center,
+                  children: [
+                    if (narrow)
                       Row(
                         children: [
-                          FilledButton.icon(
-                            onPressed: _isCurrent && lines.isNotEmpty
-                                ? _stamp
-                                : null,
-                            icon: const Icon(Icons.timer_outlined),
-                            label: Text('Zeit setzen${keyHint('Eingabe')}'),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: _isCurrent && lines.isNotEmpty
+                                  ? _stamp
+                                  : null,
+                              icon: const Icon(Icons.timer_outlined),
+                              label: const Text('Zeit setzen'),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           OutlinedButton.icon(
                             onPressed: lines.isEmpty ? null : _back,
                             icon: const Icon(Icons.undo),
-                            label: Text('Zurück${keyHint('Rücktaste')}'),
-                          ),
-                          const Spacer(),
-                          SegmentedButton<bool>(
-                            segments: [
-                              const ButtonSegment(
-                                value: false,
-                                label: Text('.lrc'),
-                              ),
-                              ButtonSegment(
-                                value: true,
-                                enabled: _writable,
-                                label: const Text('Tags'),
-                              ),
-                            ],
-                            selected: {_toTags},
-                            onSelectionChanged: (v) =>
-                                setState(() => _toTags = v.first),
+                            label: const Text('Zurück'),
                           ),
                         ],
+                      )
+                    else ...[
+                      FilledButton.icon(
+                        onPressed: _isCurrent && lines.isNotEmpty
+                            ? _stamp
+                            : null,
+                        icon: const Icon(Icons.timer_outlined),
+                        label: Text('Zeit setzen${keyHint('Eingabe')}'),
                       ),
-                      if (_status != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: StatusLine(_status),
-                        ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: lines.isEmpty ? null : _back,
+                        icon: const Icon(Icons.undo),
+                        label: Text('Zurück${keyHint('Rücktaste')}'),
+                      ),
+                      const Spacer(),
                     ],
+                    if (narrow) const SizedBox(height: 8),
+                    SegmentedButton<bool>(
+                      segments: [
+                        const ButtonSegment(value: false, label: Text('.lrc')),
+                        ButtonSegment(
+                          value: true,
+                          enabled: _writable,
+                          label: const Text('Tags'),
+                        ),
+                      ],
+                      selected: {_toTags},
+                      onSelectionChanged: (v) =>
+                          setState(() => _toTags = v.first),
+                    ),
+                  ],
+                ),
+                if (_status != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: StatusLine(_status),
+                  ),
+              ],
+            ),
+          );
+    final canSave = !_saving && timed > 0;
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: narrow
+          ? Dialog.fullscreen(
+              child: Scaffold(
+                appBar: AppBar(
+                  leading: IconButton(
+                    tooltip: 'Abbrechen',
+                    icon: const Icon(Icons.close),
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                  ),
+                  title: Text(
+                    widget.track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: canSave ? _save : null,
+                      child: const Text('Speichern'),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ),
+                body: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                    child: content,
                   ),
                 ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
-            child: const Text('Abbrechen'),
-          ),
-          FilledButton(
-            onPressed: _saving || timed == 0 ? null : _save,
-            child: const Text('Speichern'),
-          ),
-        ],
-      ),
+              ),
+            )
+          : AlertDialog(
+              title: Text(widget.track.title),
+              content: SizedBox(width: 680, height: 520, child: content),
+              actions: [
+                TextButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: const Text('Abbrechen'),
+                ),
+                FilledButton(
+                  onPressed: canSave ? _save : null,
+                  child: const Text('Speichern'),
+                ),
+              ],
+            ),
     );
   }
 }

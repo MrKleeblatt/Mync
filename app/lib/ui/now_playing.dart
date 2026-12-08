@@ -1020,6 +1020,27 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   /// Was anstelle des Covers gezeigt wird.
   _Panel _panel = _Panel.cover;
 
+  /// Cover und Liedtext als zwei Seiten nebeneinander: seitlich wischen
+  /// blättert (folgt dem Finger), Knopf/Antippen des Covers ebenso.
+  final _pages = PageController();
+
+  void _show(_Panel p) {
+    setState(() => _panel = p);
+    if (_pages.hasClients) {
+      _pages.animateToPage(
+        p.index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
   /// Herunterwischen zum Schließen.
   _SheetDrag? _drag;
 
@@ -1218,10 +1239,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 IconButton(
                   tooltip: 'Lyrics',
                   isSelected: _panel == _Panel.lyrics,
-                  onPressed: () => setState(
-                    () => _panel = _panel == _Panel.lyrics
-                        ? _Panel.cover
-                        : _Panel.lyrics,
+                  onPressed: () => _show(
+                    _panel == _Panel.lyrics ? _Panel.cover : _Panel.lyrics,
                   ),
                   icon: const Icon(Icons.lyrics_outlined),
                   selectedIcon: const Icon(Icons.lyrics),
@@ -1265,50 +1284,34 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               SizedBox(width: 360, child: _VolumeSlider(player: player)),
           ],
         );
-        final panel = switch (_panel) {
-          // Antippen einer freien Stelle zeigt wieder das Bild (die Zeilen
-          // selbst springen an ihre Stelle im Lied)
-          _Panel.lyrics when t != null => GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _panel = _Panel.cover),
-            child: SizedBox(
-              key: const ValueKey('lyrics'),
-              width: min(coverSize * 1.2, size.width - 48),
-              height: coverSize,
-              child: LyricsView(track: t, controller: player),
+        // Antippen des Bildes zeigt den Liedtext
+        final cover = GestureDetector(
+          onTap: t == null ? null : () => _show(_Panel.lyrics),
+          child: _CoverSlot(
+            child: CoverArt(
+              track: t,
+              size: coverSize,
+              radius: Platform.isLinux ? 16 : 0,
+              whole: context.settings.coverFit == 'whole',
             ),
           ),
-          // Antippen des Bildes zeigt den Liedtext
-          _ => GestureDetector(
-            onTap: t == null
-                ? null
-                : () => setState(() => _panel = _Panel.lyrics),
-            child: _CoverSlot(
-              child: CoverArt(
-                track: t,
-                size: coverSize,
-                radius: Platform.isLinux ? 16 : 0,
-                whole: context.settings.coverFit == 'whole',
-              ),
-            ),
-          ),
-        };
-        // seitlich wischen wechselt ebenfalls zwischen Bild und Liedtext
-        final art = GestureDetector(
-          onHorizontalDragEnd: t == null
-              ? null
-              : (e) {
-                  if ((e.primaryVelocity ?? 0).abs() < 200) return;
-                  setState(
-                    () => _panel = _panel == _Panel.cover
-                        ? _Panel.lyrics
-                        : _Panel.cover,
-                  );
-                },
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: KeyedSubtree(key: ValueKey(_panel), child: panel),
-          ),
+        );
+        // Liedtext: Antippen einer Zeile springt im Lied; seitlich wischen
+        // blättert zurück zum Bild
+        final art = SizedBox(
+          width: wide ? coverSize * 1.2 : size.width - 48,
+          height: coverSize,
+          child: t == null
+              ? Center(child: cover)
+              : PageView(
+                  controller: _pages,
+                  onPageChanged: (i) =>
+                      setState(() => _panel = _Panel.values[i]),
+                  children: [
+                    Center(child: cover),
+                    LyricsView(track: t, controller: player),
+                  ],
+                ),
         );
         // Linux: ruhiger Nebel hinter dem Wiedergabebildschirm
         return FogBackground(
@@ -1318,7 +1321,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           child: PopScope(
             canPop: _panel == _Panel.cover,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) setState(() => _panel = _Panel.cover);
+              if (!didPop) _show(_Panel.cover);
             },
             child: CallbackShortcuts(
               bindings: {
