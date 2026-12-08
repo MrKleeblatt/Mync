@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,8 +9,11 @@ import '../library/track.dart';
 import '../player/player_controller.dart';
 import '../player/queue.dart';
 import 'cover_art.dart';
+import 'fog_background.dart';
+import 'linux_desktop.dart';
 import 'compact_window.dart';
 import 'lrc_editor.dart';
+import 'menu_sheet.dart';
 import 'visualizer.dart';
 import 'global_shortcuts.dart';
 import 'scope.dart';
@@ -41,7 +46,9 @@ class SeekButton extends StatelessWidget {
           };
     return IconButton(
       iconSize: size,
-      tooltip: forward ? '+$step s${keyHint('→')}' : '−$step s${keyHint('←')}',
+      tooltip: forward
+          ? '+$step s${keyHintFor('seek_forward')}'
+          : '−$step s${keyHintFor('seek_backward')}',
       onPressed: p.queue.isEmpty ? null : () => p.skipBy(forward ? 1 : -1),
       icon: Icon(icon),
     );
@@ -121,11 +128,26 @@ class _NowPlayingRoute extends PageRoute<void> {
   }
 }
 
+/// Bleibt der Wiedergabebildschirm nach dem Loslassen bei [value] (0 = zu,
+/// 1 = offen) und Geschwindigkeit [vy] (Pixel/s, nach unten positiv) offen?
+/// Ein kurzer Wisch reicht: Schon ein Viertel des Wegs (oder ein Schwung in
+/// die Richtung) zieht die Seite ganz auf bzw. zu.
+bool sheetShouldOpen(double value, double vy, {required bool opening}) =>
+    vy.abs() >= 300
+    ? vy < 0
+    : opening
+    ? value > 0.25
+    : value > 0.75;
+
 /// Eine laufende Wischgeste, die den Wiedergabebildschirm auf- bzw. zuzieht.
 class _SheetDrag {
-  _SheetDrag(this.route, this.height) : nav = route.navigator! {
+  _SheetDrag(this.route, this.height, {required this.opening})
+    : nav = route.navigator! {
     nav.didStartUserGesture();
   }
+
+  /// Aus der Wiedergabeleiste aufziehen (sonst: zuziehen).
+  final bool opening;
   final _NowPlayingRoute route;
   final NavigatorState nav;
   final double height;
@@ -136,7 +158,7 @@ class _SheetDrag {
 
   /// [vy]: Geschwindigkeit beim Loslassen (Pixel/s, nach unten positiv).
   void end(double vy) {
-    final open = vy.abs() >= 700 ? vy < 0 : _c.value > 0.5;
+    final open = sheetShouldOpen(_c.value, vy, opening: opening);
     if (open) {
       final ms = (300 * (1 - _c.value)).round().clamp(1, 300);
       _c.animateTo(
@@ -186,28 +208,82 @@ class MiniPlayer extends StatefulWidget {
   State<MiniPlayer> createState() => _MiniPlayerState();
 }
 
-class _MiniPlayerState extends State<MiniPlayer> {
-  _SheetDrag? _drag;
+class _MiniPlayerState extends State<MiniPlayer>
+    with SingleTickerProviderStateMixin {
+  // Hochziehen: Solange der Finger zieht, folgt eine Vorschau des
+  // Wiedergabebildschirms im Overlay. Die echte Seite wird erst beim
+  // Loslassen geöffnet – der Navigator bricht beim Öffnen einer Seite alle
+  // laufenden Berührungen ab, die Geste wäre sonst sofort zu Ende.
+  late final _peek = AnimationController(vsync: this);
+  OverlayEntry? _entry;
+  double _height = 1;
 
   void _dragStart(DragStartDetails _) {
-    if (context.player.currentTrack == null) return;
-    final route = _pushNowPlaying(context);
-    final d = _SheetDrag(route, MediaQuery.sizeOf(context).height);
-    // Die Route fährt sonst von selbst hoch; stattdessen folgt sie dem Finger.
-    route.sheet.value = 0;
-    _drag = d;
+    if (context.player.currentTrack == null || _entry != null) return;
+    unfocusTextInput();
+    _height = MediaQuery.sizeOf(context).height;
+    _peek.value = 0;
+    final s = MyncScope.of(context);
+    final entry = OverlayEntry(
+      builder: (_) => SlideTransition(
+        position: Tween(
+          begin: const Offset(0, 1),
+          end: Offset.zero,
+        ).animate(_peek),
+        child: IgnorePointer(
+          child: MyncScope(
+            settings: s.settings,
+            library: s.library,
+            player: s.player,
+            child: const NowPlayingPage(),
+          ),
+        ),
+      ),
+    );
+    _entry = entry;
+    Overlay.of(context).insert(entry);
   }
 
-  void _dragUpdate(DragUpdateDetails e) => _drag?.update(e.delta.dy);
-
-  void _dragEnd(DragEndDetails e) {
-    _drag?.end(e.velocity.pixelsPerSecond.dy);
-    _drag = null;
+  void _dragUpdate(DragUpdateDetails e) {
+    if (_entry != null) _peek.value -= e.delta.dy / _height;
   }
 
-  void _dragCancel() {
-    _drag?.end(1000); // abgebrochen: wieder zu
-    _drag = null;
+  void _dragEnd(DragEndDetails e) => _release(e.velocity.pixelsPerSecond.dy);
+
+  void _dragCancel() => _release(1000); // abgebrochen: wieder zu
+
+  Future<void> _release(double vy) async {
+    final entry = _entry;
+    if (entry == null) return;
+    if (sheetShouldOpen(_peek.value, vy, opening: true) && mounted) {
+      // echte Seite an derselben Stelle übernehmen und fertig aufziehen
+      final route = _pushNowPlaying(context);
+      route.sheet.value = _peek.value;
+      _SheetDrag(route, _height, opening: true).end(-1000);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _removeEntry(entry));
+    } else {
+      final ms = (300 * _peek.value).round().clamp(1, 300);
+      await _peek.animateTo(
+        0,
+        duration: Duration(milliseconds: ms),
+        curve: Curves.easeOut,
+      );
+      _removeEntry(entry);
+    }
+  }
+
+  void _removeEntry(OverlayEntry entry) {
+    entry.remove();
+    entry.dispose();
+    if (_entry == entry) _entry = null;
+  }
+
+  @override
+  void dispose() {
+    final e = _entry;
+    if (e != null) _removeEntry(e);
+    _peek.dispose();
+    super.dispose();
   }
 
   @override
@@ -255,7 +331,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    t?.title ?? '–',
+                    player.book?.title ?? t?.title ?? '–',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
@@ -266,7 +342,9 @@ class _MiniPlayerState extends State<MiniPlayer> {
                       builder: (context, _) {
                         final ch = player.currentChapter;
                         return Text(
-                          ch == null ? t.artist : '${t.artist} · ${ch.title}',
+                          ch == null
+                              ? t.artist
+                              : '${player.book?.author ?? t.artist} · ${ch.title}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall,
@@ -282,19 +360,19 @@ class _MiniPlayerState extends State<MiniPlayer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
-              tooltip: 'Vorheriger${keyHint('Strg+←')}',
+              tooltip: 'Vorheriger${keyHintFor('prev_track')}',
               onPressed: player.previous,
               icon: const Icon(Icons.skip_previous),
             ),
             if (wide) const SeekButton(forward: false),
             IconButton.filled(
-              tooltip: 'Play/Pause${keyHint('Leertaste')}',
+              tooltip: 'Play/Pause${keyHintFor('play_pause')}',
               onPressed: player.queue.isEmpty ? null : player.playPause,
               icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
             ),
             if (wide) const SeekButton(forward: true),
             IconButton(
-              tooltip: 'Nächster${keyHint('Strg+→')}',
+              tooltip: 'Nächster${keyHintFor('next_track')}',
               onPressed: player.next,
               icon: const Icon(Icons.skip_next),
             ),
@@ -334,7 +412,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
                           ),
                           if (CompactWindow.instance.supported)
                             IconButton(
-                              tooltip: 'Mini-Player${keyHint('Strg+M')}',
+                              tooltip:
+                                  'Mini-Player${keyHintFor('toggle_mini_player')}',
                               onPressed: CompactWindow.instance.toggle,
                               icon: const Icon(Icons.picture_in_picture_alt),
                             ),
@@ -364,7 +443,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
           );
         }
         return Material(
-          color: theme.colorScheme.surfaceContainer,
+          // Linux: getönt wie die Seitenleiste, mit feiner Kante oben
+          color: Platform.isLinux
+              ? Colors.black.withValues(alpha: 0.22)
+              : theme.colorScheme.surfaceContainer,
+          shape: Platform.isLinux
+              ? Border(top: BorderSide(color: theme.dividerColor))
+              : null,
           child: InkWell(
             onTap: t == null ? null : onOpen,
             child: Column(
@@ -472,11 +557,16 @@ class _PositionSliderState extends State<PositionSlider> {
     return StreamBuilder<Duration>(
       stream: c.player.stream.position,
       builder: (context, _) {
-        final dur = c.duration > Duration.zero
+        // groß: Zeitleiste (im Hörbuch das ganze Buch); klein: der Titel
+        final full = !widget.compact;
+        final dur = full
+            ? c.timelineDuration
+            : c.duration > Duration.zero
             ? c.duration
             : (c.currentTrack?.duration ?? Duration.zero);
         final max = dur.inMilliseconds.toDouble();
-        final pos = (_drag ?? c.position.inMilliseconds.toDouble()).clamp(
+        final now = full ? c.timelinePosition : c.position;
+        final pos = (_drag ?? now.inMilliseconds.toDouble()).clamp(
           0.0,
           max <= 0 ? 0.0 : max,
         );
@@ -486,7 +576,10 @@ class _PositionSliderState extends State<PositionSlider> {
           return LayoutBuilder(
             builder: (context, box) => GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTapDown: max <= 0
+              // onTapUp statt onTapDown: Ein Wisch nach oben, der hier
+              // beginnt, soll den Wiedergabebildschirm öffnen und nicht
+              // vorher schon spulen
+              onTapUp: max <= 0
                   ? null
                   : (d) => c.seek(
                       Duration(
@@ -532,11 +625,16 @@ class _PositionSliderState extends State<PositionSlider> {
             Stack(
               alignment: Alignment.center,
               children: [
-                // Visualisierung hinter der Leiste (rein dekorativ)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: TrackVisualizer(controller: c, height: 64),
-                ),
+                // Visualisierung hinter der Leiste (rein dekorativ; im
+                // Hörbuch passt die Wellenform einer Datei nicht zur
+                // Zeitleiste des ganzen Buchs)
+                if (c.book == null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: TrackVisualizer(controller: c, height: 64),
+                  )
+                else
+                  const SizedBox(height: 64),
                 // Kapitelanfänge als kleine Striche über der Leiste
                 if (starts.isNotEmpty)
                   Positioned.fill(
@@ -555,7 +653,7 @@ class _PositionSliderState extends State<PositionSlider> {
                   max: max <= 0 ? 1 : max,
                   onChanged: max <= 0 ? null : (v) => setState(() => _drag = v),
                   onChangeEnd: (v) async {
-                    await c.seek(Duration(milliseconds: v.round()));
+                    await c.seekTimeline(Duration(milliseconds: v.round()));
                     setState(() => _drag = null);
                   },
                 ),
@@ -587,12 +685,14 @@ class PositionText extends StatelessWidget {
     return StreamBuilder<Duration>(
       stream: controller.player.stream.position,
       builder: (context, _) {
-        final dur = controller.duration > Duration.zero
-            ? controller.duration
-            : (controller.currentTrack?.duration ?? Duration.zero);
         return Text(
-          '${formatDuration(controller.position)} / ${formatDuration(dur)}',
-          style: Theme.of(context).textTheme.bodySmall,
+          '${formatDuration(controller.timelinePosition)} / '
+          '${formatDuration(controller.timelineDuration)}',
+          // Linux: Festbreitenschrift des Systems, damit nichts zappelt
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontFamily: Platform.isLinux ? LinuxDesktop.current.mono : null,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         );
       },
     );
@@ -660,7 +760,11 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     if (_drag == null) {
       final route = ModalRoute.of(context);
       if (route is! _NowPlayingRoute || !route.isCurrent) return;
-      _drag = _SheetDrag(route, MediaQuery.sizeOf(context).height);
+      _drag = _SheetDrag(
+        route,
+        MediaQuery.sizeOf(context).height,
+        opening: false,
+      );
     }
     _drag!.update(dy);
   }
@@ -691,6 +795,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
       listenable: player,
       builder: (context, _) {
         final t = player.currentTrack;
+        final book = player.book;
         final size = MediaQuery.sizeOf(context);
         final wide = size.width >= 900;
         final coverSize = (wide ? size.height * 0.5 : size.width * 0.75).clamp(
@@ -701,7 +806,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              t?.title ?? '–',
+              book?.title ?? t?.title ?? '–',
               style: theme.textTheme.headlineSmall,
               textAlign: TextAlign.center,
               maxLines: 2,
@@ -709,11 +814,18 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
             ),
             const SizedBox(height: 4),
             Text(
-              t == null ? '' : t.artist,
+              book?.author ?? (t == null ? '' : t.artist),
               style: theme.textTheme.titleMedium,
               textAlign: TextAlign.center,
             ),
-            if (t?.album != null)
+            if (book != null)
+              Text(
+                'Hörbuch · ${book.files.length} Kapitel · '
+                '${formatDuration(book.total)}',
+                style: theme.textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              )
+            else if (t?.album != null)
               Text(
                 t!.album!,
                 style: theme.textTheme.bodyMedium,
@@ -730,14 +842,14 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton(
-                          tooltip: 'Vorheriges Kapitel${keyHint('Bild ↑')}',
+                          tooltip:
+                              'Vorheriges Kapitel${keyHintFor('prev_chapter')}',
                           onPressed: player.previousChapter,
                           icon: const Icon(Icons.keyboard_double_arrow_left),
                         ),
                         Flexible(
                           child: TextButton(
-                            onPressed: () =>
-                                setState(() => _panel = _Panel.chapters),
+                            onPressed: () => showChapterSheet(context),
                             child: Text(
                               i < 0
                                   ? '${player.chapters.length} Kapitel'
@@ -748,7 +860,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Nächstes Kapitel${keyHint('Bild ↓')}',
+                          tooltip:
+                              'Nächstes Kapitel${keyHintFor('next_chapter')}',
                           onPressed: player.nextChapter,
                           icon: const Icon(Icons.keyboard_double_arrow_right),
                         ),
@@ -833,14 +946,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 if (!player.chapters.isEmpty)
                   IconButton(
                     tooltip: 'Kapitel',
-                    isSelected: _panel == _Panel.chapters,
-                    onPressed: () => setState(
-                      () => _panel = _panel == _Panel.chapters
-                          ? _Panel.cover
-                          : _Panel.chapters,
-                    ),
-                    icon: const Icon(Icons.list_alt_outlined),
-                    selectedIcon: const Icon(Icons.list_alt),
+                    onPressed: () => showChapterSheet(context),
+                    icon: const Icon(Icons.list_alt),
                   ),
                 IconButton(
                   tooltip: 'Klang',
@@ -875,67 +982,83 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               SizedBox(width: 360, child: _VolumeSlider(player: player)),
           ],
         );
-        final panel = (_panel == _Panel.chapters && player.chapters.isEmpty)
-            ? _Panel.cover
-            : _panel;
-        final art = switch (panel) {
+        final art = switch (_panel) {
           _Panel.lyrics when t != null => SizedBox(
             width: coverSize * 1.2,
             height: coverSize,
             child: LyricsView(track: t, controller: player),
           ),
-          _Panel.chapters => SizedBox(
-            width: coverSize * 1.2,
-            height: coverSize,
-            child: ChapterListView(controller: player),
+          // Antippen des Bildes zeigt den Liedtext
+          _ => GestureDetector(
+            onTap: t == null
+                ? null
+                : () => setState(() => _panel = _Panel.lyrics),
+            child: CoverArt(
+              track: t,
+              size: coverSize,
+              radius: 16,
+              whole: context.settings.coverFit == 'whole',
+            ),
           ),
-          _ => CoverArt(track: t, size: coverSize, radius: 16),
         };
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                Navigator.maybePop(context),
-          },
-          child: Focus(
-            autofocus: true,
-            child: GestureDetector(
-              onVerticalDragUpdate: (e) => _dragBy(e.delta.dy),
-              onVerticalDragEnd: (e) => _dragEnd(e.velocity.pixelsPerSecond.dy),
-              onVerticalDragCancel: () => _dragEnd(-1000),
-              child: Scaffold(
-                appBar: AppBar(
-                  leading: IconButton(
-                    tooltip: 'Schließen${keyHint('Esc')}',
-                    icon: const Icon(Icons.expand_more),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  title: Text(
-                    player.queue.name,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  centerTitle: true,
-                ),
-                body: Center(
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScroll,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: wide
-                          ? Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                art,
-                                const SizedBox(width: 48),
-                                SizedBox(width: 460, child: controls),
-                              ],
-                            )
-                          : Column(
-                              children: [
-                                art,
-                                const SizedBox(height: 24),
-                                controls,
-                              ],
-                            ),
+        // Linux: ruhiger Nebel hinter dem Wiedergabebildschirm
+        return FogBackground(
+          strength: 1.3,
+          // Zurück (Handy-Taste, Esc) zeigt erst wieder das Bild, dann
+          // schließt es den Bildschirm
+          child: PopScope(
+            canPop: _panel == _Panel.cover,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) setState(() => _panel = _Panel.cover);
+            },
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () =>
+                    Navigator.maybePop(context),
+              },
+              child: Focus(
+                autofocus: true,
+                child: GestureDetector(
+                  onVerticalDragUpdate: (e) => _dragBy(e.delta.dy),
+                  onVerticalDragEnd: (e) =>
+                      _dragEnd(e.velocity.pixelsPerSecond.dy),
+                  onVerticalDragCancel: () => _dragEnd(-1000),
+                  child: Scaffold(
+                    appBar: AppBar(
+                      leading: IconButton(
+                        tooltip: 'Schließen${keyHintFor('escape')}',
+                        icon: const Icon(Icons.expand_more),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                      title: Text(
+                        player.queue.name,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      centerTitle: true,
+                    ),
+                    body: Center(
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _onScroll,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: wide
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    art,
+                                    const SizedBox(width: 48),
+                                    SizedBox(width: 460, child: controls),
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    art,
+                                    const SizedBox(height: 24),
+                                    controls,
+                                  ],
+                                ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -948,43 +1071,174 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 }
 
-enum _Panel { cover, lyrics, chapters }
+enum _Panel { cover, lyrics }
 
-/// Kapitelliste; das laufende Kapitel ist hervorgehoben, Antippen springt dorthin.
-class ChapterListView extends StatelessWidget {
-  const ChapterListView({super.key, required this.controller});
+/// Kapitel-Menü: oben das laufende Kapitel mit eigener Zeitleiste (spulen
+/// innerhalb des Kapitels, auch bei stundenlangen Aufnahmen fein genug),
+/// darunter alle Kapitel. Antippen springt hin, das Menü bleibt offen;
+/// Zurück oder Herunterwischen schließt es.
+Future<void> showChapterSheet(BuildContext context) {
+  final player = context.player;
+  return showMenuSheet<void>(
+    context,
+    title: 'Kapitel',
+    subtitle: '${player.chapters.length} Kapitel',
+    icon: Icons.list_alt,
+    width: 420,
+    builder: (_) => _ChapterSheet(controller: player),
+  );
+}
+
+class _ChapterSheet extends StatefulWidget {
+  const _ChapterSheet({required this.controller});
   final PlayerController controller;
 
   @override
+  State<_ChapterSheet> createState() => _ChapterSheetState();
+}
+
+class _ChapterSheetState extends State<_ChapterSheet> {
+  static const _rowHeight = 52.0;
+  late final ScrollController _scroll;
+
+  /// Position im Kapitel während des Ziehens.
+  double? _drag;
+
+  @override
+  void initState() {
+    super.initState();
+    // laufendes Kapitel als zweite Zeile sichtbar
+    final i = widget.controller.chapterIndex;
+    _scroll = ScrollController(
+      initialScrollOffset: ((i - 1) * _rowHeight).clamp(0, double.infinity),
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Anfang und Ende des Kapitels [i] (-1: vor dem ersten Kapitel).
+  (Duration, Duration) _range(int i) {
+    final c = widget.controller;
+    final list = c.chapters.chapters;
+    final dur = c.timelineDuration;
+    if (i < 0) return (Duration.zero, list.first.start);
+    final ch = list[i];
+    final end = ch.end ?? (i + 1 < list.length ? list[i + 1].start : dur);
+    return (ch.start, end < ch.start ? ch.start : end);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final c = widget.controller;
     final theme = Theme.of(context);
-    final list = controller.chapters;
+    final list = c.chapters;
     return StreamBuilder<Duration>(
-      stream: controller.player.stream.position,
+      stream: c.player.stream.position,
       builder: (context, _) {
-        final cur = controller.chapterIndex;
+        if (list.isEmpty) return const SizedBox.shrink();
+        final cur = c.chapterIndex;
+        final (start, end) = _range(cur);
+        final len = (end - start).inMilliseconds.toDouble();
+        final at =
+            (_drag ?? (c.timelinePosition - start).inMilliseconds.toDouble())
+                .clamp(0.0, len <= 0 ? 0.0 : len);
+        final title = cur < 0
+            ? 'Vor dem ersten Kapitel'
+            : '${cur + 1}/${list.length} · ${list.chapters[cur].title}';
+        final mono = theme.textTheme.bodySmall?.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
+        );
+        final height = (MediaQuery.sizeOf(context).height * 0.4).clamp(
+          _rowHeight * 3,
+          _rowHeight * list.length,
+        );
         return Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            Slider(
+              value: at,
+              max: len <= 0 ? 1 : len,
+              onChanged: len <= 0 ? null : (v) => setState(() => _drag = v),
+              onChangeEnd: (v) async {
+                await c.seekTimeline(start + Duration(milliseconds: v.round()));
+                if (mounted) setState(() => _drag = null);
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Row(
+                children: [
+                  Text(
+                    formatDuration(Duration(milliseconds: at.round())),
+                    style: mono,
+                  ),
+                  const Spacer(),
+                  Text(
+                    '−${formatDuration(Duration(milliseconds: (len - at).round()))}',
+                    style: mono,
+                  ),
+                ],
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: 'Vorheriges Kapitel${keyHintFor('prev_chapter')}',
+                  onPressed: c.previousChapter,
+                  icon: const Icon(Icons.skip_previous),
+                ),
+                const SeekButton(forward: false),
+                IconButton.filled(
+                  tooltip: 'Play/Pause${keyHintFor('play_pause')}',
+                  onPressed: c.playPause,
+                  icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
+                ),
+                const SeekButton(forward: true),
+                IconButton(
+                  tooltip: 'Nächstes Kapitel${keyHintFor('next_chapter')}',
+                  onPressed: c.nextChapter,
+                  icon: const Icon(Icons.skip_next),
+                ),
+              ],
+            ),
+            const Divider(),
+            SizedBox(
+              height: height,
               child: ListView.builder(
+                controller: _scroll,
                 itemCount: list.length,
+                itemExtent: _rowHeight,
                 itemBuilder: (context, i) {
                   final ch = list.chapters[i];
                   final active = i == cur;
                   return ListTile(
                     dense: true,
                     selected: active,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                     leading: SizedBox(
                       width: 64,
-                      child: Text(
-                        formatDuration(ch.start),
-                        style: theme.textTheme.bodySmall,
-                      ),
+                      child: Text(formatDuration(ch.start), style: mono),
                     ),
                     title: Text(
                       ch.title,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: active
                           ? const TextStyle(fontWeight: FontWeight.w600)
@@ -992,11 +1246,11 @@ class ChapterListView extends StatelessWidget {
                     ),
                     trailing: active
                         ? Icon(
-                            controller.playing ? Icons.graphic_eq : Icons.pause,
+                            c.playing ? Icons.graphic_eq : Icons.pause,
                             size: 18,
                           )
                         : null,
-                    onTap: () => controller.jumpToChapter(i),
+                    onTap: () => c.jumpToChapter(i),
                   );
                 },
               ),

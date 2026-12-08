@@ -1,22 +1,61 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import 'linux_popover.dart';
 import 'scope.dart';
 
 /// Einheitliche Menüs der App: ein Blatt von unten mit Griff, Kopf
 /// (Bild oder Symbol, Titel, Untertitel), Trennlinie und darunter Einträge
 /// oder Regler. Gilt für Titel-Menüs, Warteschlangen, Sleeptimer, Tempo
 /// und Klang – auf dem Handy wie am PC (dort auf lesbare Breite begrenzt).
+///
+/// Unter Linux stattdessen ein Kontextmenü aus Milchglas an der Maus bzw.
+/// am Knopf ([showPopover]); [width] gilt dann für das Panel.
 Future<T?> showMenuSheet<T>(
   BuildContext context, {
   required String title,
   String? subtitle,
   IconData? icon,
   Widget? leading,
+  double width = 380,
   required Widget Function(BuildContext context) builder,
 }) {
   final settings = context.settings;
   final library = context.library;
   final player = context.player;
+  if (Platform.isLinux) {
+    return showPopover<T>(
+      context,
+      width: width,
+      child: MyncScope(
+        settings: settings,
+        library: library,
+        player: player,
+        child: Builder(
+          builder: (ctx) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MenuHeader(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+                leading: leading,
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: builder(ctx),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -45,7 +84,12 @@ Future<T?> showMenuSheet<T>(
               const Divider(height: 1),
               Flexible(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 16),
+                  // useSafeArea schützt nur oben: unten die Navigationsleiste
+                  // (Android zeichnet randlos), sonst liegt der letzte
+                  // Eintrag unter Home/Zurück
+                  padding: EdgeInsets.only(
+                    bottom: 16 + MediaQuery.viewPaddingOf(ctx).bottom,
+                  ),
                   child: builder(ctx),
                 ),
               ),
@@ -74,6 +118,7 @@ class MenuHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (Platform.isLinux) return _compact(theme);
     final lead =
         leading ??
         (icon == null
@@ -112,6 +157,47 @@ class MenuHeader extends StatelessWidget {
   }
 }
 
+extension on MenuHeader {
+  /// Linux: kleiner Kopf wie bei einem Kontextmenü.
+  Widget _compact(ThemeData theme) {
+    final lead =
+        leading ??
+        (icon == null
+            ? null
+            : Icon(icon, size: 20, color: theme.colorScheme.primary));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Row(
+        children: [
+          if (lead != null) ...[lead, const SizedBox(width: 10)],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Ein Eintrag eines Menüs; null in einer Liste = Trennlinie.
 class MenuItem<T> {
   const MenuItem(this.value, this.icon, this.label, {this.selected = false});
@@ -129,7 +215,29 @@ class MenuItems<T> extends StatelessWidget {
   final List<MenuItem<T>?> items;
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    if (Platform.isLinux) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final i in items)
+            if (i == null)
+              const Divider(height: 9, indent: 8, endIndent: 8)
+            else
+              PopoverItem(
+                icon: i.icon,
+                label: i.label,
+                selected: i.selected,
+                onTap: () => Navigator.pop(context, i.value),
+              ),
+        ],
+      );
+    }
+    return _sheetItems(context);
+  }
+
+  Widget _sheetItems(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
       for (final i in items)
@@ -161,5 +269,6 @@ Future<T?> showActionSheet<T>(
   subtitle: subtitle,
   icon: icon,
   leading: leading,
+  width: 270,
   builder: (_) => MenuItems<T>(items),
 );

@@ -5,9 +5,14 @@ import 'dart:io';
 
 import '../player/android_media.dart';
 import '../backup/backup.dart';
+import '../core/open_url.dart';
+import '../keys/key_config.dart';
 import '../core/music_fs.dart';
 import '../log.dart';
+import 'fog_background.dart';
 import 'folder_picker.dart';
+import 'global_shortcuts.dart';
+import 'linux_desktop.dart';
 import 'scope.dart';
 import 'log_page.dart';
 import 'status_line.dart';
@@ -194,6 +199,36 @@ class SettingsPage extends StatelessWidget {
             value: s.visualizer,
             onChanged: s.setVisualizer,
           ),
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Bild'),
+            subtitle: const Text('Im Player'),
+            trailing: SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'fill', label: Text('Füllend')),
+                ButtonSegment(value: 'whole', label: Text('Ganz')),
+              ],
+              selected: {s.coverFit},
+              onSelectionChanged: (v) => s.setCoverFit(v.first),
+            ),
+          ),
+          if (FogBackground.supported)
+            ListTile(
+              leading: const Icon(Icons.blur_on),
+              title: const Text('Hintergrund'),
+              subtitle: const Text('Nebel hinter durchscheinenden Flächen'),
+              trailing: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'slow', label: Text('Wabernd')),
+                  ButtonSegment(value: 'still', label: Text('Still')),
+                  ButtonSegment(value: 'off', label: Text('Aus')),
+                ],
+                selected: {s.fog},
+                onSelectionChanged: (v) => s.setFog(v.first),
+              ),
+            ),
           // Tastenkürzel nur am Rechner (auf dem Handy gibt es keine Tastatur)
           if (!Platform.isAndroid) ...[
             const _Section('Tastenkürzel'),
@@ -296,47 +331,187 @@ class _Section extends StatelessWidget {
   );
 }
 
+/// Tastenbelegung: Vorlage wählen, keys.toml bearbeiten, Übersicht.
 class _Shortcuts extends StatelessWidget {
   const _Shortcuts();
 
-  static const rows = [
-    ('Leertaste', 'Play / Pause'),
-    ('Strg + → / ←', 'Titel ±'),
-    ('→ / ←', 'Spulen'),
-    ('Umschalt + → / ←', '± 1 min'),
-    ('Strg + ↑ / ↓', 'Lautstärke'),
-    ('Bild ↑ / Bild ↓', 'Kapitel ±'),
-    ('Strg + F', 'Suche'),
-    ('Strg + R', 'Wiederholen'),
-    ('Strg + S', 'Mischen'),
-    ('F5', 'Einlesen'),
-  ];
-
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16),
-    child: Table(
-      columnWidths: const {0: IntrinsicColumnWidth()},
-      children: [
-        for (final r in rows)
-          TableRow(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(56, 4, 24, 4),
-                child: Text(
-                  r.$1,
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
+  Widget build(BuildContext context) {
+    final cfg = KeyConfig.instance;
+    if (cfg == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: cfg,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final km = cfg.keymap;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.keyboard_outlined),
+              title: const Text('Vorlage'),
+              subtitle: Text(
+                km.preset == 'helix'
+                    ? 'Wie Helix: h/j/k/l, g …, [ ] …, Leertaste-Menü, „:“ Befehle'
+                    : 'Klassisch: Leertaste, Strg+F, Pfeiltasten',
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(r.$2),
+              trailing: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'standard', label: Text('Standard')),
+                  ButtonSegment(value: 'helix', label: Text('Helix')),
+                ],
+                selected: {km.preset},
+                onSelectionChanged: (v) => cfg.setPreset(v.first),
               ),
-            ],
-          ),
+            ),
+            ListTile(
+              leading: Icon(
+                cfg.error != null
+                    ? Icons.error_outline
+                    : Icons.description_outlined,
+                color: cfg.error != null ? theme.colorScheme.error : null,
+              ),
+              title: Text(
+                cfg.exists ? cfg.file.path : 'Noch keine eigene Datei',
+              ),
+              subtitle: Text(
+                cfg.error ??
+                    (cfg.exists
+                        ? 'Änderungen an der Datei gelten sofort.'
+                        : 'Beim Bearbeiten wird ${cfg.file.path} angelegt.'),
+                style: cfg.error != null
+                    ? TextStyle(color: theme.colorScheme.error)
+                    : null,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(56, 4, 16, 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => _editKeys(context, cfg),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Bearbeiten'),
+                  ),
+                  if (Platform.isLinux)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        if (!cfg.exists) await cfg.save(await cfg.text());
+                        await openUrl(cfg.file.path);
+                      },
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('Im Editor öffnen'),
+                    ),
+                  if (cfg.exists)
+                    TextButton(
+                      onPressed: () => _resetKeys(context, cfg),
+                      child: const Text('Zurücksetzen'),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(56, 4, 16, 8),
+              child: KeymapTable(keymap: km),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+Future<void> _resetKeys(BuildContext context, KeyConfig cfg) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Tastenbelegung zurücksetzen?'),
+      content: Text(
+        '${cfg.file.path} wird gelöscht; es gilt wieder „standard“.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Abbrechen'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Zurücksetzen'),
+        ),
       ],
     ),
   );
+  if (ok == true) await cfg.reset();
+}
+
+/// keys.toml direkt in der App bearbeiten; Speichern prüft vorher.
+Future<void> _editKeys(BuildContext context, KeyConfig cfg) async {
+  final ctrl = TextEditingController(text: await cfg.text());
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) {
+      String? error;
+      return StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('keys.toml'),
+          content: SizedBox(
+            width: 640,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    maxLines: null,
+                    minLines: 16,
+                    keyboardType: TextInputType.multiline,
+                    style: TextStyle(
+                      fontFamily: Platform.isLinux
+                          ? LinuxDesktop.current.mono
+                          : 'monospace',
+                      fontSize: 12.5,
+                    ),
+                    onChanged: (_) {
+                      if (error != null) setState(() => error = null);
+                    },
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final e = KeyConfig.validate(ctrl.text);
+                if (e != null) return setState(() => error = e);
+                await cfg.save(ctrl.text);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Speichern'),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+  ctrl.dispose();
 }
 
 Future<void> _editExcludes(BuildContext context) async {

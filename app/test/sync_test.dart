@@ -292,6 +292,44 @@ void main() {
     },
   );
 
+  test('Ein Gerät fertig und geschlossen: das andere kann trotzdem zu Ende abgleichen', () async {
+    phone.allowPairing();
+    unawaited(pc.pairWith('127.0.0.1', phone.listeningPort!));
+    await waitFor(
+      () => pc.pairing != null && phone.pairing != null,
+      what: 'Kopplung',
+    );
+    pc.confirmPairing(true);
+    phone.confirmPairing(true);
+    await waitFor(
+      () => pc.pairing!.result == true && phone.pairing!.result == true,
+      what: 'gekoppelt',
+    );
+    final (a, b) = await sync();
+    // Handy hat nichts zu entscheiden, ist fertig – und schließt
+    await b.finish();
+    expect(b.finished, isTrue);
+    phone.dismissSession();
+    expect(phone.session, isNull);
+    expect(phone.background, same(b), reason: 'läuft im Hintergrund weiter');
+    expect(b.closed, isFalse);
+    expect(phone.busy, isTrue);
+
+    // PC übernimmt danach die neue Datei – sie kommt vom Handy
+    a.acceptAll();
+    await a.applyDecisions();
+    expect(a.items.single.done, isTrue, reason: a.items.single.error);
+    expect(
+      sha('${pcHost.root}/Handy/x.opus'),
+      sha('${phoneHost.root}/Handy/x.opus'),
+    );
+    await a.finish();
+    await waitFor(() => a.closed && b.closed, what: 'beide geschlossen');
+    await waitFor(() => phone.background == null, what: 'Hintergrund frei');
+    expect(phone.busy, isFalse);
+    pc.dismissSession();
+  });
+
   test('Immer ignorieren: die Änderung wird nicht mehr angeboten', () async {
     phone.allowPairing();
     unawaited(pc.pairWith('127.0.0.1', phone.listeningPort!));

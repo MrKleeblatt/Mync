@@ -6,19 +6,27 @@ const graphiteCopper = Color(0xFFD9A35B);
 /// „Graphit“: fast schwarz, warme Grautöne, Kupfer als Akzent, flache
 /// Formen. Bewusst kein automatisch erzeugtes Farbschema und keine
 /// Pastell-Flächen.
-ThemeData graphiteTheme() {
+///
+/// [accent] ersetzt das Kupfer (unter Linux die Akzentfarbe des Desktops),
+/// [fontFamily] die Schrift (unter Linux die des Systems).
+ThemeData graphiteTheme({Color? accent, String? fontFamily}) {
   const bg = Color(0xFF111214);
   const surface = Color(0xFF16171A);
   const ink = Color(0xFFE7E3DC); // warmes Weiß
   const muted = Color(0xFF9D978D);
-  const copper = graphiteCopper;
+  final copper = accent ?? graphiteCopper;
   const line = Color(0xFF2B2D31);
-  const scheme = ColorScheme(
+  final custom = accent != null && accent != graphiteCopper;
+  final scheme = ColorScheme(
     brightness: Brightness.dark,
     primary: copper,
-    onPrimary: Color(0xFF1C1407),
-    primaryContainer: Color(0xFF3B2C17),
-    onPrimaryContainer: Color(0xFFF3D6AC),
+    onPrimary: custom ? _onColor(copper) : const Color(0xFF1C1407),
+    primaryContainer: custom
+        ? Color.lerp(bg, copper, 0.28)!
+        : const Color(0xFF3B2C17),
+    onPrimaryContainer: custom
+        ? Color.lerp(copper, Colors.white, 0.55)!
+        : const Color(0xFFF3D6AC),
     secondary: Color(0xFFB4ADA2),
     onSecondary: Color(0xFF1B1A18),
     secondaryContainer: Color(0xFF26282C),
@@ -47,7 +55,9 @@ ThemeData graphiteTheme() {
     scrim: Colors.black,
     inverseSurface: ink,
     onInverseSurface: Color(0xFF1B1C1E),
-    inversePrimary: Color(0xFF7A5420),
+    inversePrimary: custom
+        ? Color.lerp(copper, Colors.black, 0.45)!
+        : const Color(0xFF7A5420),
     surfaceTint: Colors.transparent, // keine Einfärbung erhöhter Flächen
   );
   final r8 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
@@ -56,6 +66,7 @@ ThemeData graphiteTheme() {
     colorScheme: scheme,
     useMaterial3: true,
     brightness: Brightness.dark,
+    fontFamily: fontFamily,
   );
   return base.copyWith(
     scaffoldBackgroundColor: bg,
@@ -84,9 +95,9 @@ ThemeData graphiteTheme() {
       backgroundColor: bg,
       indicatorColor: copper.withValues(alpha: 0.14),
       indicatorShape: r8,
-      selectedIconTheme: const IconThemeData(color: copper),
+      selectedIconTheme: IconThemeData(color: copper),
       unselectedIconTheme: const IconThemeData(color: muted),
-      selectedLabelTextStyle: const TextStyle(color: copper, fontSize: 12),
+      selectedLabelTextStyle: TextStyle(color: copper, fontSize: 12),
       unselectedLabelTextStyle: const TextStyle(color: muted, fontSize: 12),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -182,14 +193,13 @@ ThemeData graphiteTheme() {
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
       year2023: true, // klassischer Regler statt M3-Balken mit Lücke
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(
+    progressIndicatorTheme: ProgressIndicatorThemeData(
       color: copper,
       linearTrackColor: Color(0xFF2A2C30),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
-        (s) =>
-            s.contains(WidgetState.selected) ? const Color(0xFF1C1407) : muted,
+        (s) => s.contains(WidgetState.selected) ? scheme.onPrimary : muted,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (s) =>
@@ -212,3 +222,7 @@ ThemeData graphiteTheme() {
     ),
   );
 }
+
+/// Gut lesbare Schriftfarbe auf [c].
+Color _onColor(Color c) =>
+    c.computeLuminance() > 0.35 ? const Color(0xFF15130F) : Colors.white;

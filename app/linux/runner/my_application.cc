@@ -43,6 +43,17 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
     }
     self->mini = mini;
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (g_strcmp0(name, "x11Window") == 0) {
+    // X11-Fensternummer (0 = keine, z. B. unter Wayland) – für Fenster-
+    // manager wie i3, die das Fenster per IPC statt über GTK verwalten
+    gint64 xid = 0;
+#ifdef GDK_WINDOWING_X11
+    GdkWindow* w = gtk_widget_get_window(GTK_WIDGET(self->window));
+    if (w != nullptr && GDK_IS_X11_WINDOW(w)) {
+      xid = static_cast<gint64>(gdk_x11_window_get_xid(w));
+    }
+#endif
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_int(xid)));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }

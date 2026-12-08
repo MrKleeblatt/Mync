@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../library/track.dart';
@@ -18,7 +20,9 @@ enum TrackAction {
   editTags('Tags', Icons.edit),
   syncLyrics('Lyrics', Icons.lyrics_outlined),
   rename('Umbenennen', Icons.drive_file_rename_outline),
-  details('Details', Icons.info_outline);
+  details('Details', Icons.info_outline),
+  markAudiobook('Als Hörbuch behandeln', Icons.menu_book),
+  unmarkAudiobook('Kein Hörbuch', Icons.library_music_outlined);
 
   const TrackAction(this.label, this.icon);
   final String label;
@@ -45,6 +49,26 @@ const groupActions = [
   TrackAction.rename,
 ];
 
+/// Menü eines Ordners [folder] (relativ): Gruppen-Aktionen und das
+/// Markieren als Hörbuch.
+Future<void> showFolderMenu(BuildContext context, String folder) {
+  final lib = context.library;
+  return showTrackMenu(
+    context,
+    lib.tracksBelow(folder),
+    actions: [
+      // Hörbuch: Zufall ergibt keinen Sinn
+      for (final a in groupActions)
+        if (a != TrackAction.shuffle || lib.bookIn(folder) == null) a,
+      lib.isMarkedAudiobook(folder)
+          ? TrackAction.unmarkAudiobook
+          : TrackAction.markAudiobook,
+    ],
+    title: folder.isEmpty ? 'Musik' : folder.split('/').last,
+    folder: folder,
+  );
+}
+
 /// Menü beim Antippen eines Titels (Ordneransicht): zuerst Abspielen.
 const tapTrackActions = [TrackAction.play, ...singleTrackActions];
 
@@ -57,6 +81,7 @@ Future<void> showTrackMenu(
   List<TrackAction> actions = singleTrackActions,
   Future<void> Function()? onPlay,
   String? title,
+  String? folder,
 }) async {
   if (tracks.isEmpty) return;
   final one = tracks.length == 1 && title == null;
@@ -69,22 +94,23 @@ Future<void> showTrackMenu(
         ? null
         : '${tracks.length} Titel',
     leading: one
-        ? CoverArt(track: tracks.first, size: 48)
-        : const Icon(Icons.folder_outlined, size: 28),
+        ? CoverArt(track: tracks.first, size: Platform.isLinux ? 34 : 48)
+        : Icon(Icons.folder_outlined, size: Platform.isLinux ? 20 : 28),
     items: [for (final a in actions) MenuItem(a, a.icon, a.label)],
   );
   if (chosen == TrackAction.play && onPlay != null) {
     await onPlay();
   } else if (chosen != null && context.mounted) {
-    await runTrackAction(context, chosen, tracks);
+    await runTrackAction(context, chosen, tracks, folder: folder);
   }
 }
 
 Future<void> runTrackAction(
   BuildContext context,
   TrackAction action,
-  List<Track> tracks,
-) async {
+  List<Track> tracks, {
+  String? folder,
+}) async {
   if (tracks.isEmpty) return;
   final player = context.player;
   final paths = tracks.map((t) => t.path).toList();
@@ -98,7 +124,15 @@ Future<void> runTrackAction(
 
   switch (action) {
     case TrackAction.play:
-      await player.playTracks(paths);
+      // ein ganzes Hörbuch: in Hörreihenfolge, an der gemerkten Stelle
+      final book = context.library.bookOf(paths.first);
+      if (book != null &&
+          {...book.paths}.containsAll(paths) &&
+          paths.length == book.files.length) {
+        await player.playTracks(book.paths, name: book.title);
+      } else {
+        await player.playTracks(paths);
+      }
     case TrackAction.shuffle:
       await player.playTracks(paths..shuffle());
     case TrackAction.playNext:
@@ -118,6 +152,11 @@ Future<void> runTrackAction(
       if (context.mounted) await showRenameDialog(context, tracks);
     case TrackAction.details:
       if (context.mounted) await showTrackDetails(context, tracks.first);
+    case TrackAction.markAudiobook || TrackAction.unmarkAudiobook:
+      if (folder == null) return;
+      final on = action == TrackAction.markAudiobook;
+      await context.settings.setAudiobookFolder(folder, on);
+      toast(on ? 'Hörbuch: $folder' : 'Kein Hörbuch mehr: $folder');
   }
 }
 

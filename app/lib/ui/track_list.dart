@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../library/track.dart';
 import 'cover_art.dart';
+import 'pane.dart';
 import 'scope.dart';
 import 'track_actions.dart';
 
@@ -18,9 +19,14 @@ class TrackListView extends StatelessWidget {
     this.header,
     this.padding = const EdgeInsets.only(bottom: 16),
     this.tapOpensMenu = false,
+    this.focusNodeFor,
   });
 
   final bool tapOpensMenu;
+
+  /// Fokusknoten je Zeile (Schlüssel `t:Pfad`) – damit die Ordneransicht
+  /// ihre Tastatur-Auswahl setzen und wiederherstellen kann.
+  final FocusNode Function(String key)? focusNodeFor;
 
   final List<Track> tracks;
   final bool showCover;
@@ -53,6 +59,7 @@ class TrackListView extends StatelessWidget {
                 start: i - offset,
               ),
               tapOpensMenu: tapOpensMenu,
+              focusNode: focusNodeFor?.call('t:${t.path}'),
             );
           },
         );
@@ -71,10 +78,13 @@ class TrackTile extends StatelessWidget {
     this.leadingNumber,
     this.trailing,
     this.subtitle,
+    this.title,
     this.tapOpensMenu = false,
+    this.focusNode,
   });
 
   final bool tapOpensMenu;
+  final FocusNode? focusNode;
   final Track track;
   final VoidCallback onTap;
   final bool selected;
@@ -82,6 +92,9 @@ class TrackTile extends StatelessWidget {
   final int? leadingNumber;
   final Widget? trailing;
   final String? subtitle;
+
+  /// Statt des Titels (z. B. Name eines Hörbuchs).
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
@@ -105,41 +118,51 @@ class TrackTile extends StatelessWidget {
     } else {
       leading = CoverArt(track: track, size: 44);
     }
-    return GestureDetector(
-      onSecondaryTapUp: (d) => showTrackMenu(context, [track]),
-      onLongPressStart: (d) => showTrackMenu(context, [track]),
-      child: ListTile(
-        selected: selected,
-        leading: leading,
-        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
-        onTap: tapOpensMenu
-            ? () => showTrackMenu(
-                context,
-                [track],
-                actions: tapTrackActions,
-                onPlay: () async => onTap(),
-              )
-            : onTap,
-        trailing:
-            trailing ??
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 8),
-                Text(
-                  _durationText(context, track),
-                  style: theme.textTheme.bodySmall,
-                ),
-                Builder(
-                  builder: (btnCtx) => IconButton(
-                    tooltip: 'Mehr',
-                    icon: const Icon(Icons.more_vert),
-                    onPressed: () => showTrackMenu(btnCtx, [track]),
+    // Tasten: „Öffnen“ spielt sofort (ohne Menü), O / Menütaste zeigt es
+    return RowActions(
+      onOpen: onTap,
+      onMenu: () => showTrackMenu(context, [track]),
+      child: GestureDetector(
+        onSecondaryTapUp: (d) => showTrackMenu(context, [track]),
+        onLongPressStart: (d) => showTrackMenu(context, [track]),
+        child: ListTile(
+          focusNode: focusNode,
+          selected: selected,
+          leading: leading,
+          title: Text(
+            title ?? track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: tapOpensMenu
+              ? () => showTrackMenu(
+                  context,
+                  [track],
+                  actions: tapTrackActions,
+                  onPlay: () async => onTap(),
+                )
+              : onTap,
+          trailing:
+              trailing ??
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 8),
+                  Text(
+                    _durationText(context, track),
+                    style: theme.textTheme.bodySmall,
                   ),
-                ),
-              ],
-            ),
+                  Builder(
+                    builder: (btnCtx) => IconButton(
+                      tooltip: 'Mehr',
+                      icon: const Icon(Icons.more_vert),
+                      onPressed: () => showTrackMenu(btnCtx, [track]),
+                    ),
+                  ),
+                ],
+              ),
+        ),
       ),
     );
   }

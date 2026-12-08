@@ -5,9 +5,11 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'keys/key_config.dart';
 import 'library/library.dart';
 import 'log.dart';
 import 'player/android_media.dart';
+import 'player/linux_volume.dart';
 import 'player/mpris.dart';
 import 'player/player_controller.dart';
 import 'settings.dart';
@@ -15,8 +17,12 @@ import 'ui/global_shortcuts.dart';
 import 'ui/home_shell.dart';
 import 'ui/app_theme.dart';
 import 'ui/compact_window.dart';
+import 'ui/linux_desktop.dart';
+import 'ui/linux_popover.dart';
+import 'ui/pane.dart';
 import 'ui/scope.dart';
 import 'sync/discovery.dart';
+import 'sync/keep_alive.dart';
 import 'sync/library_sync_host.dart';
 import 'sync/sync_service.dart';
 import 'ui/sync_page.dart';
@@ -24,6 +30,13 @@ import 'update/update_service.dart';
 import 'core/music_fs.dart';
 
 bool? _lastUpdateCheck;
+
+/// Für kurze Hinweise ohne eigenen BuildContext (z. B. Systemlautstärke).
+final messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+void _hint(String text) => messengerKey.currentState
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text)));
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +56,20 @@ Future<void> main() async {
     unawaited(AndroidMedia.start(player));
     listenSystemVolume(player);
   }
+  // Linux: Lautstärke des Standard-Ausgabegeräts (PipeWire/PulseAudio/ALSA)
+  LinuxSystemVolume? systemVolume;
+  if (Platform.isLinux) {
+    await LinuxDesktop.detect();
+    Popover.install(); // Kontextmenüs an der Maus öffnen
+    systemVolume = LinuxSystemVolume((level) async {
+      final wasPlaying = player.playing;
+      await player.onSystemVolume(level);
+      if (wasPlaying && !player.playing) {
+        _hint('Pause, weil der Ton stummgeschaltet ist');
+      }
+    });
+    unawaited(systemVolume.start());
+  }
   if (settings.scanOnStart) unawaited(library.refresh());
 
   // Sync mit gekoppelten Geräten im Heimnetz
@@ -50,6 +77,8 @@ Future<void> main() async {
     dataDir: settings.dataDir,
     host: LibrarySyncHost(library, settings),
     deviceName: await localDeviceName(),
+    // Abgleich auch bei gesperrtem Bildschirm / ohne Ruhezustand
+    keepAlive: SyncKeepAlive(),
   );
   SyncScope.service = sync;
   await sync.init();
@@ -74,11 +103,18 @@ Future<void> main() async {
     onExitRequested: () async {
       await player.endListening();
       await mpris.stop();
+      await systemVolume?.stop();
       return AppExitResponse.exit;
     },
     onPause: player.saveNow,
     onHide: player.saveNow,
   );
+
+  // Tastenbelegung (keys.toml, wird bei Änderungen neu geladen)
+  final keys = KeyConfig(KeyConfig.defaultFile(settings.dataDir));
+  KeyConfig.instance = keys;
+  await keys.load();
+  keys.watch();
 
   runApp(MyncApp(settings: settings, library: library, player: player));
 }
@@ -102,11 +138,17 @@ class MyncApp extends StatelessWidget {
       builder: (context, _) => MaterialApp(
         title: 'mync',
         debugShowCheckedModeBanner: false,
-        // ein einziges Design: „Graphit“
-        theme: graphiteTheme(),
+        scaffoldMessengerKey: messengerKey,
+        // Menü-Modus der Tastenbelegung: ist ein Menü/Dialog offen?
+        navigatorObservers: [ModalTracker.instance],
+        // ein einziges Design: „Graphit“ – unter Linux an den Desktop angepasst
+        theme: Platform.isLinux
+            ? LinuxDesktop.current.theme()
+            : graphiteTheme(),
         themeMode: ThemeMode.dark,
         builder: (context, child) => GlobalShortcuts(
           player: player,
+          config: KeyConfig.instance!,
           child: ListenableBuilder(
             listenable: CompactWindow.instance,
             builder: (context, _) {
@@ -114,6 +156,8 @@ class MyncApp extends StatelessWidget {
               // Das große Fenster bleibt erhalten (Offstage), damit offene
               // Seiten und Zustände beim Zurückschalten noch da sind.
               return Stack(
+                // Offstage meldet 0×0 – die Größe kommt vom Fenster
+                fit: StackFit.expand,
                 children: [
                   Offstage(offstage: compact, child: child),
                   if (compact)

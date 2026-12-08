@@ -193,6 +193,39 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Von Hand als Hörbuch markierte Ordner (relativ zum Musikordner).
+  List<String> get audiobookFolders =>
+      _prefs.getStringList('audiobookFolders') ?? const [];
+  Future<void> setAudiobookFolder(String folder, bool on) async {
+    final l = {...audiobookFolders};
+    on ? l.add(folder) : l.remove(folder);
+    await _prefs.setStringList('audiobookFolders', l.toList()..sort());
+    notifyListeners();
+  }
+
+  /// Sortierung der Ordneransicht (siehe TrackSort).
+  String get folderSort => _prefs.getString('folderSort') ?? 'name';
+  Future<void> setFolderSort(String v) async {
+    await _prefs.setString('folderSort', v);
+    notifyListeners();
+  }
+
+  /// Großes Bild im Wiedergabebildschirm: 'fill' (füllt das Quadrat,
+  /// Ränder werden abgeschnitten) oder 'whole' (ganzes Bild sichtbar).
+  String get coverFit => _prefs.getString('coverFit') ?? 'fill';
+  Future<void> setCoverFit(String v) async {
+    await _prefs.setString('coverFit', v);
+    notifyListeners();
+  }
+
+  /// Linux: Nebel im Fensterhintergrund – 'slow' (wabert langsam),
+  /// 'still' (steht) oder 'off'.
+  String get fog => _prefs.getString('fog') ?? 'slow';
+  Future<void> setFog(String v) async {
+    await _prefs.setString('fog', v);
+    notifyListeners();
+  }
+
   /// Zuletzt benutztes Muster für „Nach Tags umbenennen“.
   String get renamePattern =>
       _prefs.getString('renamePattern') ?? '{track} - {title}';

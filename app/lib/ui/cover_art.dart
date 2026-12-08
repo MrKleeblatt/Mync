@@ -12,11 +12,16 @@ class CoverArt extends StatefulWidget {
     required this.track,
     this.size = 48,
     this.radius = 6,
+    this.whole = false,
   });
 
   final Track? track;
   final double size;
   final double radius;
+
+  /// Ganzes Bild zeigen (nicht quadratische Bilder mit Rand) statt das
+  /// Quadrat auszufüllen.
+  final bool whole;
 
   @override
   State<CoverArt> createState() => _CoverArtState();
@@ -58,6 +63,27 @@ class _CoverArtState extends State<CoverArt> {
       builder: (context, snap) {
         final path = snap.data;
         if (path == null) return placeholder;
+        if (widget.whole) {
+          // ohne feste Größe behält das Bild sein Seitenverhältnis; die
+          // Rundung folgt dem Bild, nicht dem Quadrat
+          final px = (widget.size * MediaQuery.devicePixelRatioOf(context))
+              .round();
+          return SizedBox.square(
+            dimension: widget.size,
+            child: Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(widget.radius),
+                child: Image.file(
+                  File(path),
+                  fit: BoxFit.contain,
+                  cacheWidth: px,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => placeholder,
+                ),
+              ),
+            ),
+          );
+        }
         return ClipRRect(
           borderRadius: BorderRadius.circular(widget.radius),
           child: Image.file(

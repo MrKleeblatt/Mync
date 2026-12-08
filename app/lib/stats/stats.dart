@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'history.dart';
 
 enum StatsRange {
@@ -26,9 +28,12 @@ enum StatsRange {
 
 /// Statistik eines Titels in einem Zeitraum.
 class TrackStat {
-  TrackStat(this.fileId, this.path);
+  TrackStat(this.fileId, this.path, {this.group});
   final String fileId;
   String path;
+
+  /// Zusammengefasstes Werk (Hörbuch), sonst null.
+  final String? group;
   int plays = 0;
   int skips = 0;
   int listenedMs = 0;
@@ -69,20 +74,40 @@ String _folderOf(String path) {
 /// Schlüssel eines Titels: file_id, sonst Pfad (ältere Einträge).
 String trackKey(PlayEvent e) => e.fileId.isNotEmpty ? e.fileId : e.path;
 
-/// Wertet das Hörprotokoll für einen Zeitraum aus.
+/// Pause, nach der weiteres Hören eines Hörbuchs als neue Wiedergabe zählt.
+const sessionGap = Duration(minutes: 30);
+
+/// Laufende Hörsitzung eines zusammengefassten Werks.
+class _Session {
+  int endMs = 0;
+  int listenedMs = 0;
+  bool counted = false;
+}
+
+/// Wertet das Hörprotokoll für einen Zeitraum aus. [groupOf] fasst Titel zu
+/// einem Werk zusammen (Hörbuch: alle Dateien = ein Eintrag); dort zählt eine
+/// Hörsitzung (Pausen unter [sessionGap]) als eine Wiedergabe, sobald
+/// insgesamt 30 s gehört wurden, und Weiterschalten nicht als übersprungen.
 StatsSummary summarize(
   Iterable<PlayEvent> events,
   StatsRange range, {
   DateTime? now,
   int topCount = 50,
+  String? Function(PlayEvent e)? groupOf,
 }) {
   final (from, to) = range.bounds(now ?? DateTime.now());
   final s = StatsSummary(range);
   final tracks = <String, TrackStat>{};
   final folders = <String, FolderStat>{};
+  final sessions = <String, _Session>{};
   for (final e in events) {
     final t = e.start;
     if (t.isBefore(from) || !t.isBefore(to)) continue;
+    final group = groupOf?.call(e);
+    if (group != null) {
+      _addGrouped(s, tracks, folders, sessions, e, group);
+      continue;
+    }
     s.listenedMs += e.listenedMs;
     s.byHour[t.hour] += e.listenedMs;
     s.byWeekday[t.weekday - 1] += e.listenedMs;
@@ -122,6 +147,47 @@ StatsSummary summarize(
           .take(10)
           .toList();
   return s;
+}
+
+void _addGrouped(
+  StatsSummary s,
+  Map<String, TrackStat> tracks,
+  Map<String, FolderStat> folders,
+  Map<String, _Session> sessions,
+  PlayEvent e,
+  String group,
+) {
+  final t = e.start;
+  s.listenedMs += e.listenedMs;
+  s.byHour[t.hour] += e.listenedMs;
+  s.byWeekday[t.weekday - 1] += e.listenedMs;
+  if (e.listenedMs > 0) s._days.add(t.year * 1000 + t.month * 40 + t.day);
+  final key = 'group:$group';
+  final ts = tracks.putIfAbsent(
+    key,
+    () => TrackStat(e.fileId, e.path, group: group),
+  );
+  ts.path = e.path;
+  ts.listenedMs += e.listenedMs;
+  if (e.startMs > ts.lastMs) ts.lastMs = e.startMs;
+  final fs = folders.putIfAbsent(
+    _folderOf(e.path),
+    () => FolderStat(_folderOf(e.path)),
+  );
+  fs.listenedMs += e.listenedMs;
+  var se = sessions[group];
+  if (se == null || e.startMs > se.endMs + sessionGap.inMilliseconds) {
+    se = sessions[group] = _Session();
+  }
+  se.listenedMs += e.listenedMs;
+  se.endMs = max(se.endMs, e.startMs + e.listenedMs);
+  if (!se.counted && (se.listenedMs >= 30000 || e.completed)) {
+    se.counted = true;
+    s.plays++;
+    ts.plays++;
+    fs.plays++;
+    s._tracks.add(key);
+  }
 }
 
 /// Gesamtzahl gespielter Wiedergaben und letzte Wiedergabe eines Titels.

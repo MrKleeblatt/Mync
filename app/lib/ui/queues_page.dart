@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../library/track_sort.dart';
 import '../library/track.dart';
 import '../player/player_controller.dart';
 import 'cover_art.dart';
@@ -110,18 +113,25 @@ class _Header extends StatelessWidget {
     final theme = Theme.of(context);
     final q = player.queue;
     final total = _total(context, player);
+    final linux = Platform.isLinux;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 4, 4),
+      // Linux: etwas Abstand zum Kartenrand, eckiger
+      padding: linux
+          ? const EdgeInsets.fromLTRB(14, 14, 8, 6)
+          : const EdgeInsets.fromLTRB(12, 12, 4, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // „3. Name ⌄“ öffnet die Liste aller Warteschlangen
           OutlinedButton(
             style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: EdgeInsets.symmetric(
+                horizontal: linux ? 12 : 16,
+                vertical: linux ? 10 : 12,
+              ),
               alignment: Alignment.centerLeft,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(linux ? 4 : 12),
               ),
             ),
             onPressed: () => _chooseQueue(context, player),
@@ -141,7 +151,7 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: linux ? 8 : 4),
           Row(
             children: [
               const SizedBox(width: 4),
@@ -152,6 +162,25 @@ class _Header extends StatelessWidget {
                       : '${q.index + 1} / ${q.items.length} · ⏱ ${formatDuration(total)}',
                   style: theme.textTheme.bodyMedium,
                 ),
+              ),
+              IconButton(
+                tooltip: 'Sortieren',
+                onPressed: q.items.length < 2
+                    ? null
+                    : () async {
+                        final s = await showActionSheet<TrackSort>(
+                          context,
+                          title: 'Sortieren',
+                          subtitle: q.name,
+                          icon: Icons.sort,
+                          items: [
+                            for (final s in TrackSort.values)
+                              MenuItem(s, s.icon, s.label),
+                          ],
+                        );
+                        if (s != null) await player.sortQueue(s);
+                      },
+                icon: const Icon(Icons.sort),
               ),
               IconButton(
                 tooltip: 'Mischen',
@@ -231,6 +260,10 @@ Future<void> _queueAction(
 }
 
 /// Alle Warteschlangen: wechseln, umbenennen, löschen, neu.
+/// Alle Warteschlangen zur Auswahl (auch per Taste „queue_picker“).
+Future<void> showQueuePicker(BuildContext context, PlayerController player) =>
+    _chooseQueue(context, player);
+
 Future<void> _chooseQueue(BuildContext context, PlayerController player) =>
     showMenuSheet<void>(
       context,
@@ -397,14 +430,15 @@ class _QueueTile extends StatelessWidget {
         ],
       );
     }
+    final linux = Platform.isLinux;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: EdgeInsets.symmetric(horizontal: 8, vertical: linux ? 3 : 2),
       child: Material(
         color: checked
             ? c.primaryContainer.withValues(alpha: 0.35)
             : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(linux ? 4 : 12),
           side: current
               ? BorderSide(color: c.primary, width: 1.5)
               : BorderSide.none,
@@ -414,7 +448,7 @@ class _QueueTile extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 0, 6),
+            padding: EdgeInsets.fromLTRB(4, linux ? 8 : 6, 0, linux ? 8 : 6),
             child: Row(
               children: [
                 if (editing)

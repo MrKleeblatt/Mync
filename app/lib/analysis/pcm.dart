@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:media_kit/media_kit.dart';
 
 import '../core/music_fs.dart';
+import '../player/content_fds.dart';
 
 /// Dekodiert Audio unabhängig von der Wiedergabe: eine eigene, stumme
 /// mpv-Instanz schreibt die Samples mit `ao=pcm` so schnell wie möglich
@@ -24,7 +25,21 @@ class PcmDecoder {
     Duration timeout = const Duration(minutes: 3),
   }) async {
     await Directory(tmpDir).create(recursive: true);
-    final out = File('$tmpDir/pcm-$pid-${_n++}.raw');
+    final n = _n++;
+    final out = File('$tmpDir/pcm-$pid-$n.raw');
+    // Android: media_kit macht aus content:// einen Dateideskriptor – einen
+    // je Adresse, zwischengespeichert und gemeinsam mit der Wiedergabe. Zwei
+    // mpv-Instanzen auf einem Deskriptor teilen sich die Leseposition: Die
+    // Analyse findet keinen Dateianfang (bleibt leer), die Wiedergabe meldet
+    // „Error decoding audio“. Deshalb hier ein eigener Deskriptor, an
+    // media_kits Zwischenspeicher vorbei, und danach wieder geschlossen.
+    var uri = MusicFs.mediaUri(path);
+    int? fd;
+    if (Platform.isAndroid && uri.startsWith('content://')) {
+      fd = AndroidFd.open(uri);
+      if (fd <= 0) throw FileSystemException('nicht lesbar', path);
+      uri = 'fd://$fd';
+    }
     final p = Player(
       configuration: const PlayerConfiguration(
         title: 'mync-analyse',
@@ -49,21 +64,26 @@ class PcmDecoder {
       ]) {
         await native.setProperty(k, v);
       }
-      await p.open(
-        Media(MusicFs.mediaUri(path), start: start, end: end),
-        play: false,
-      );
+      await p.open(Media(uri, start: start, end: end), play: false);
       // Ohne Dateiausgabe (libmpv unter Android) würde mpv den Titel hörbar
       // abspielen – zusätzlich zur eigentlichen Wiedergabe. Daher erst
       // prüfen, welche Ausgabe mpv tatsächlich gewählt hat.
       var ao = '';
-      for (var i = 0; i < 40 && ao.isEmpty; i++) {
+      for (var i = 0; i < 100 && ao.isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         ao = await native.getProperty('current-ao');
       }
+      if (ao.isEmpty && filter != null) {
+        // Lässt sich der Filter nicht anlegen (dem FFmpeg von libmpv unter
+        // Android fehlt z. B. aeval), verwirft mpv die Tonspur und startet
+        // gar keine Ausgabe – der Aufrufer rechnet dann ohne Filter
+        throw StateError('Audiofilter nicht verfügbar: $filter');
+      }
       if (ao != 'pcm') {
+        final file = await native.getProperty('path');
         throw UnsupportedError(
-          'mpv ohne Dateiausgabe (ao=${ao.isEmpty ? '?' : ao})',
+          'mpv ohne Dateiausgabe (ao=${ao.isEmpty ? '?' : ao}, '
+          'Datei=${file.isEmpty ? '?' : file})',
         );
       }
       // erst jetzt auf Ende/Fehler warten: Endet der Strom vorher (Player
@@ -78,6 +98,7 @@ class PcmDecoder {
           .timeout(timeout);
     } finally {
       await p.dispose();
+      if (fd != null) AndroidFd.close(fd);
     }
     try {
       final bytes = await out.readAsBytes();
