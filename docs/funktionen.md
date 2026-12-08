@@ -9,6 +9,7 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 | Ansicht „Ordner“ mit Brotkrumen | ✅ | einzige Ansicht der Musik; Zurücktaste geht einen Ordner nach oben bis zum Musikordner; am Handy wischt man zwischen Ordner, Warteschlangen, Statistik, Sync und Einstellungen; Antippen eines Titels öffnet das Kontextmenü (Abspielen, Als Nächstes …); Kontextmenü auch für ganze Ordner |
 | Schnelles Einlesen | ✅ | liest nur Dateiköpfe (Tags, Dauer); die Prüfsummen für den Sync (ganze Datei) entstehen danach im Hintergrund, der Sync wartet auf sie |
 | Liste „Alle Titel“ | – | entfernt; Suche und Ordner genügen |
+| Ordner sortieren | ✅ | Dateiname A–Z / Z–A, neueste / älteste zuerst (Zeitpunkt, zu dem die Datei in die Bibliothek kam; Ordner nach ihrem neuesten Titel); gilt auch fürs Abspielen eines Ordners |
 | Suche über Titel, Künstler, Album, Pfad – findet auch Ordner | ✅ | Strg+F |
 | Kurze Titel ausblenden | ✅ | Einstellungen |
 | Mehrere Musikordner | ✅ | weitere Ordner erscheinen als eigene Ordner in der Bibliothek; der Hauptordner wird mit dem Handy abgeglichen |
@@ -31,17 +32,29 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 | Kapitel aus Tags | ✅ | MP3 (ID3 CHAP), FLAC/Ogg/Opus (CHAPTERxxx), M4A/M4B (chpl) |
 | Kapitel aus Text wie bei YouTube | ✅ | aus Beschreibung/Kommentar oder `<name>.description` (yt-dlp), `<name>.chapters.txt` |
 | Springen | ✅ | Kapitelliste, vor/zurück, Bild ↑/↓, Marken auf dem Fortschrittsbalken |
+| Kapitel-Menü | ✅ | eigene Zeitleiste zum Spulen im Kapitel, vor/zurück, Liste aller Kapitel; Zurück schließt es |
+
+## Hörbücher
+| Funktion | Stand | Anmerkung |
+|---|---|---|
+| Erkennung | ✅ | Endung `.m4b`, Genre „Hörbuch“, „Hörspiel“, „Audiobook“ oder „Spoken Word“, oder Ordner von Hand markiert (Ordner-Menü „Als Hörbuch behandeln“) |
+| Mehrere Dateien = ein Hörbuch | ✅ | gleicher Ordner und gleiches Album; Reihenfolge nach Disc, Tracknummer, Dateiname (unabhängig von der Ordner-Sortierung); im Ordner Buch-Symbol mit Kapitelzahl und Dauer |
+| Player | ✅ | Buchtitel und Autor; die Dateien sind die Kapitel; Zeitleiste, Spulen und Kapitel-Menü über das ganze Buch (auch über Dateigrenzen) |
+| Fortsetzen | ✅ | „Abspielen“ des Buchs setzt an der zuletzt gehörten Stelle fort; nach dem Ende wieder von vorn. Einzeldatei (`.m4b`) wie andere lange Dateien |
+| Statistik | ✅ | ein Eintrag je Buch; eine Hörsitzung (Pausen unter 30 min) zählt als eine Wiedergabe; Weiterschalten zählt nicht als übersprungen; nicht in Vorschlägen und nicht in „Top abspielen“ |
 
 ## Wiedergabe & Warteschlangen
 | Funktion | Stand | Anmerkung |
 |---|---|---|
-| **Mehrere Warteschlangen**, jede mit eigener Position | ✅ | Wechsel setzt exakt dort fort, wo die Warteschlange stand |
+| **Mehrere Warteschlangen**, jede mit eigener Position | ✅ | Wechsel setzt exakt dort fort, wo die Warteschlange stand; lief gerade Musik, wird pausiert (weiter mit Play) |
 | Als Nächstes / ans Ende / in neue Warteschlange | ✅ | ohne Unterbrechung des laufenden Titels |
 | Umsortieren, Entfernen, Mischen, Leeren, Umbenennen | ✅ | wie Musicolet: lange auf einen Titel drücken → auswählen, mit Griff ≡ verschieben, „Entfernen“ (rückgängig machbar) / „Als Nächstes“; „⋯“ je Titel; Suche in der Warteschlange; Wechsel über „N. Name ⌄“ |
+| Warteschlange sortieren | ✅ | wie Ordner (Knopf neben „Mischen“); der laufende Titel spielt weiter |
+| Große Ordner abspielen (Android) | ✅ | Dateifreigaben werden parallel im Hintergrund geholt und für alle Warteschlangen behalten – die Oberfläche bleibt bedienbar, Wechsel ohne Warten |
 | Fortsetzen nach Neustart | ✅ | Zustand in `state.json` (atomar gespeichert) |
 | Wiederholen aus / Warteschlange / Titel | ✅ | je Warteschlange |
 | Lückenlose Wiedergabe | ✅ | mpv `gapless-audio` |
-| Lautstärke 0 pausiert | ✅ | beim Aufdrehen geht es weiter (nur wenn die Pause von der Lautstärke kam) |
+| Lautstärke 0 pausiert | ✅ | beim Aufdrehen geht es weiter (nur wenn die Pause von der Lautstärke kam); gilt auch für die Systemlautstärke: Android über die Medienlautstärke, Linux über das Standard-Ausgabegerät (stumm zählt als 0) – per `pactl subscribe` (PulseAudio/pipewire-pulse), sonst `wpctl` bzw. `amixer` im Sekundentakt |
 | Spulen | ✅ | Knöpfe und ←/→, Schrittweite 5–60 s einstellbar, Umschalt+←/→ = 1 min |
 | Geschwindigkeit | ✅ | 0,5–2× |
 | ReplayGain (Titel/Album) | ✅ | |
@@ -50,14 +63,15 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 | Tonhöhe, Balance | ✅ | ±6 Halbtöne (rubberband), Balance links/rechts |
 | **Applaus überspringen** | ✅ | erkennt Applaus am Anfang und Ende (Live-Aufnahmen), Knopf „Applaus überspringen“ oder automatisch (Einstellungen) |
 | Visualisierung | ✅ | Wellenform des Titels hinter der Zeitleiste, bewegt sich mit dem Pegel; Applaus hinterlegt; abschaltbar |
+| Linux-Optik | ✅ | Seitenleiste statt Navigationsleiste, Menüs als Kontextmenü aus Milchglas an der Maus bzw. am Knopf (Tastatur: Pfeile, Enter, Esc), ruhiger Nebel im Hintergrund (Shader, wabernd/still/aus) hinter leicht durchscheinenden Flächen, einheitliche Schriftgrößen (eine Grundgröße, eine kleine; Hervorhebung fett), neutrale Grautöne, Schrift und Akzentfarbe vom Desktop (KDE `kdeglobals`, GNOME, GTK-Einstellungen, fontconfig), Festbreitenschrift für Zeiten, kleiner und eckiger als auf Android, weiche Seitenwechsel |
 
 ## Tags, Lyrics, Cover
 | Funktion | Stand | Anmerkung |
 |---|---|---|
 | **Tag-Editor** einzeln und für mehrere Dateien | ✅ | MP3, FLAC, Ogg Vorbis, Opus, M4A/M4B, WAV; Audiodaten werden per Hash geprüft |
-| Cover anzeigen (eingebettet oder `cover.jpg`/`folder.jpg` …) | ✅ | |
+| Cover anzeigen (eingebettet oder `cover.jpg`/`folder.jpg` …) | ✅ | im Wiedergabebildschirm füllend oder ganz (Einstellung „Bild“) |
 | Cover ändern/entfernen | ✅ | JPEG/PNG, alle Formate |
-| Eingebettete Lyrics anzeigen und bearbeiten | ✅ | |
+| Eingebettete Lyrics anzeigen und bearbeiten | ✅ | Bild antippen zeigt sie, Zurück wieder das Bild |
 | Synchronisierte Lyrics (`.lrc` daneben oder eingebettet) | ✅ | mitlaufend, Zeile antippen springt dorthin |
 | LRC-Editor | ✅ | beim Hören je Zeile Eingabetaste drücken; speichern als `.lrc` oder in die Tags |
 | Umbenennen nach Tag-Muster | ✅ | z. B. `/{albumartist}/{album}/{track} {title}`, mit Vorschau; Lyrics/Kapiteldateien wandern mit |
@@ -97,8 +111,17 @@ mync läuft auf PC und Handy; abgeglichen wird der Hauptmusikordner.
 4. **Fertig:** Der gemeinsame Stand wird gespeichert – nicht Angenommenes
    erscheint beim nächsten Mal wieder.
 
+Der Abgleich läuft **im Hintergrund** weiter: auf Android bei gesperrtem
+Bildschirm über einen Vordergrunddienst mit Benachrichtigung („Abgleich mit
+…“; erlaubt Android ihn nicht, bleibt stattdessen der Bildschirm an), unter
+Linux verhindert `systemd-inhibit` Ruhezustand und Leerlauf-Sperre. Ist ein
+Gerät fertig, darf man dort schließen – es bleibt unsichtbar verbunden, bis
+das andere ebenfalls fertig ist. Schließen mitten im Abgleich fragt nach, weil
+es ihn auf beiden Geräten beendet.
+
 Verbindung: TCP im Heimnetz (Port 47788; Suche per mDNS `_mync._tcp` und
-UDP 47789 – in der Firewall des Rechners freigeben),
+UDP 47789 – in der Firewall des Rechners freigeben; unter NixOS macht das
+`programs.mync.enable` aus dem Modul der Flake),
 Ende-zu-Ende verschlüsselt (X25519 + ChaCha20-Poly1305); fremde Geräte ohne
 Kopplung werden abgelehnt.
 
@@ -122,6 +145,35 @@ Ergebnisse liegen im Cache (`…/analysis/`) und bleiben beim Umbenennen und
 Taggen gültig.
 
 ## Tastenkürzel
+Die Belegung steht in einer **TOML-Datei**, aufgebaut wie die `config.toml`
+von [Helix](https://helix-editor.com): unter Linux
+`~/.config/mync/keys.toml` (bzw. `$XDG_CONFIG_HOME/mync/`), auf Android im
+Datenordner. Bearbeiten unter *Einstellungen → Tastenkürzel* (in der App
+oder „Im Editor öffnen“); Änderungen an der Datei gelten sofort, Fehler
+werden mit Zeilennummer angezeigt.
+
+```toml
+preset = "helix"          # Vorlage: "standard" (klassisch) oder "helix"
+
+[keys.normal]
+"C-q" = "quit"            # Strg+Q
+p = "no_op"               # Belegung der Vorlage entfernen
+[keys.normal.g]           # Tastenfolge: g, dann …
+x = "goto_sync"
+
+[keys.menu]               # gilt, solange ein Menü/Dialog/Popover offen ist
+x = "close"
+```
+
+Tasten: `C-` Strg, `A-` Alt, `S-` Umschalt; `space`, `ret`, `esc`, `tab`,
+`backspace`, `del`, Pfeile `up`/`down`/`left`/`right`, `home`, `end`,
+`pageup`, `pagedown`, `F1`…`F12`, `minus`, `menu` (Menütaste), Medientasten
+`media_play_pause`/`media_next`/`media_prev`, sonst das Zeichen selbst
+(`"/"`, `"?"`, `"G"`). Alle Befehle stehen kommentiert in der angelegten
+Datei und in der Befehlspalette.
+
+**Vorlage „standard“**
+
 | Taste | Aktion |
 |---|---|
 | Leertaste | Abspielen / Pause |
@@ -132,11 +184,54 @@ Taggen gültig.
 | Strg + ↑ / ↓ | Lauter / leiser |
 | Strg + R | Wiederholen umschalten |
 | Strg + S | Warteschlange mischen |
-| Strg + F | Suche |
+| Strg + F | Suche im offenen Ordner |
 | F5 | Bibliothek neu einlesen |
-| Esc | Wiedergabebildschirm schließen |
+| Strg + P | Befehlspalette |
+| F1 | Tastenbelegung anzeigen |
+| Esc | Eingabefeld verlassen / Wiedergabebildschirm schließen |
 | Strg + M | Mini-Player ein/aus |
-| Im LRC-Editor: Eingabe / Rücktaste / ↑↓ / −+ | Zeit setzen / zurück / Zeile wählen / 0,1 s verschieben |
+| ↑ / ↓, Pos1 / Ende, Eingabe | Zeile wählen, Anfang / Ende, öffnen bzw. abspielen |
+| Umschalt + F10, Menütaste | Kontextmenü der Zeile |
+| F6 | Bereich wechseln (Ordner ↔ Warteschlange) |
+| *in Menüs:* ↑ / ↓, Eingabe, Esc | wählen, ausführen, schließen |
+
+**Vorlage „helix“** – modal wie Helix: Im Normalmodus (NOR) sind Tasten
+Befehle, in einem Eingabefeld (INS) wird getippt, Esc führt zurück. Nach
+einer Präfix-Taste zeigt ein Fenster, wie es weitergeht.
+
+| Taste | Aktion |
+|---|---|
+| j / k | Auswahl nach unten / oben |
+| l, o, Eingabe / h | Öffnen bzw. abspielen / Ordner nach oben |
+| O | Kontextmenü der Zeile |
+| g g / G (auch g e) | Zum Anfang / zum Ende |
+| Strg + D / Strg + U | Halbe Seite nach unten / oben |
+| g h | Zum Musikordner |
+| tab, Strg+W w · Strg+W h / l | Bereich wechseln · zum Ordner / zur Warteschlange (dort führt auch h zurück zum Ordner) |
+| g l, g q, g s, g y, g o | Ordner, Warteschlangen, Statistik, Sync, Einstellungen |
+| g p | Wiedergabebildschirm |
+| / | Suche im offenen Ordner (auch Strg + F) |
+| : | Befehlspalette |
+| ? | Tastenbelegung anzeigen |
+| p | Abspielen / Pause |
+| w / b | Nächster / vorheriger Titel |
+| ] t, [ t · ] c, [ c · ] q, [ q | Titel · Kapitel · Warteschlange vor / zurück |
+| . / , | Spulen (Schrittweite) |
+| > / < | 1 min vor / zurück |
+| + / - | Lauter / leiser |
+| Leertaste … | Menü: Leertaste Play/Pause, f Suche, b Warteschlange wählen, r Wiederholen, s Mischen, m Mini-Player, t Sleeptimer, v Klang, x Tempo, ? Befehle, k Belegung |
+| *in Menüs:* j / k, l / Eingabe, h / q / Esc, g / G | wählen, ausführen, schließen, Anfang / Ende |
+
+In der Ordneransicht bewegt man sich **wie in Yazi**: Mit der Tastatur ist
+immer eine Zeile gewählt. `l` betritt einen Ordner (gewählt ist dort der
+erste Eintrag bzw. der, auf dem man zuletzt stand) oder spielt einen Titel
+sofort ab; `h` geht nach oben und wählt den Ordner, aus dem man kam. Ordner-
+und Warteschlangen-Bereich merken sich ihre Zeile, der aktive Bereich hat
+einen Rahmen in Akzentfarbe. Öffnet sich per Tastatur ein Menü, ist der
+erste Eintrag schon gewählt; Wiedergabetasten wirken dort nicht.
+
+Im LRC-Editor gelten eigene Tasten: Eingabe / Rücktaste / ↑↓ / −+ – Zeit
+setzen / zurück / Zeile wählen / 0,1 s verschieben.
 
 ## Wie getestet
 - Zig-Kern: `zig build test` (Hashes, Tag-Lesen/-Schreiben für alle Testdateien,

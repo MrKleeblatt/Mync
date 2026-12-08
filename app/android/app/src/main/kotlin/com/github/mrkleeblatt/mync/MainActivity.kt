@@ -16,6 +16,7 @@ import java.net.NetworkInterface
  * Kanal „mync/fs“ (MusicFs.kt): Zugriff nur auf die vom Nutzer
  * freigegebenen Musikordner. Kanal „mync/app“ (AppUpdate.kt): Updates.
  * Kanal „mync/net“: eigene IPv4-Adressen mit Netzgröße für die Gerätesuche.
+ * Kanal „mync/sync“ (SyncKeepAlive.kt): Abgleich bei gesperrtem Bildschirm.
  *
  * Erbt von AudioServiceActivity (audio_service), damit Activity und
  * Wiedergabedienst dieselbe Flutter-Engine nutzen.
@@ -51,6 +52,8 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler(handler)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mync/app")
             .setMethodCallHandler(AppUpdate(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mync/sync")
+            .setMethodCallHandler(SyncKeepAlive(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mync/net")
             .setMethodCallHandler { call, result ->
                 if (call.method == "deviceName") {

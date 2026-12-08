@@ -165,17 +165,44 @@ class _StatsPageState extends State<StatsPage>
 
   // ─── Hörgewohnheiten ──────────────────────────────────────────────────
 
+  /// Hörbuch in der Top-Liste: Buchtitel und Autor; Antippen setzt es fort.
+  Widget _bookTile(BuildContext context, int i, Track t, TrackStat ts) {
+    final player = context.player;
+    final book = context.library.bookOf(t.path)!;
+    return TrackTile(
+      track: t,
+      title: book.title,
+      selected: book.indexOf(player.currentPath ?? '') >= 0,
+      leadingNumber: i + 1,
+      subtitle:
+          'Hörbuch · ${book.author} · ${ts.plays}× · ${formatListening(ts.listenedMs)}',
+      onTap: () => player.playTracks(book.paths, name: book.title),
+    );
+  }
+
   Widget _statsView(BuildContext context) {
     final theme = Theme.of(context);
     final player = context.player;
     final lib = context.library;
-    final s = summarize(player.history.events, _range);
+    // Hörbücher: alle Dateien eines Buchs sind ein Eintrag
+    final s = summarize(
+      player.history.events,
+      _range,
+      groupOf: (e) {
+        final t = lib.byFileId(e.fileId) ?? lib.byPath(e.path);
+        return t == null ? null : lib.bookOf(t.path)?.key;
+      },
+    );
     final top = <(Track, TrackStat)>[
       for (final ts in s.top)
         if ((lib.byFileId(ts.fileId) ?? lib.byPath(ts.path)) case final t?)
           (t, ts),
     ];
-    final topTracks = top.map((e) => e.$1).toList();
+    // zum Abspielen der Liste nur Musik (kein einzelnes Hörbuch-Kapitel)
+    final topTracks = [
+      for (final (t, ts) in top)
+        if (ts.group == null) t,
+    ];
     const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
     return ListView(
@@ -245,18 +272,21 @@ class _StatsPageState extends State<StatsPage>
           )
         else
           for (var i = 0; i < top.length && i < 25; i++)
-            TrackTile(
-              track: top[i].$1,
-              selected: top[i].$1.path == player.currentPath,
-              leadingNumber: i + 1,
-              subtitle:
-                  '${top[i].$1.artist} · ${top[i].$2.plays}× · ${formatListening(top[i].$2.listenedMs)}',
-              onTap: () => player.playTracks(
-                topTracks.map((t) => t.path).toList(),
-                start: i,
-                name: 'Meistgehört',
+            if (top[i].$2.group != null && lib.bookOf(top[i].$1.path) != null)
+              _bookTile(context, i, top[i].$1, top[i].$2)
+            else
+              TrackTile(
+                track: top[i].$1,
+                selected: top[i].$1.path == player.currentPath,
+                leadingNumber: i + 1,
+                subtitle:
+                    '${top[i].$1.artist} · ${top[i].$2.plays}× · ${formatListening(top[i].$2.listenedMs)}',
+                onTap: () => player.playTracks(
+                  topTracks.map((t) => t.path).toList(),
+                  start: topTracks.indexOf(top[i].$1),
+                  name: 'Meistgehört',
+                ),
               ),
-            ),
         const SizedBox(height: 24),
         LayoutBuilder(
           builder: (context, c) {
@@ -321,9 +351,14 @@ class _StatsPageState extends State<StatsPage>
     final player = context.player;
     final key = player.historyVersion * 100003 + context.library.tracks.length;
     if (reroll || _suggestions == null || _suggestionsFor != key) {
+      final lib = context.library;
       _suggestions = suggest(
         events: player.history.events,
-        tracks: context.library.tracks,
+        // Hörbücher nicht in den Musik-Mix (kein einzelnes Kapitel)
+        tracks: [
+          for (final t in lib.tracks)
+            if (lib.bookOf(t.path) == null) t,
+        ],
       );
       _suggestionsFor = key;
     }

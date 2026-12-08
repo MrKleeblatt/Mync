@@ -724,6 +724,41 @@ class _SessionGuideState extends State<_SessionGuide> {
     if (mounted) _go(_steps!.length - 1);
   }
 
+  /// Schließen mitten im Abgleich beendet ihn auch auf dem anderen Gerät –
+  /// erst nachfragen. Ist dieses Gerät schon fertig, läuft die Verbindung
+  /// für das andere im Hintergrund weiter (SyncService.dismissSession).
+  Future<void> _close() async {
+    final sync = widget.sync;
+    if (s.finished || s.closed || s.error != null) {
+      return sync.dismissSession();
+    }
+    final peer = s.peer.name;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Abgleich abbrechen?'),
+        content: Text(
+          'Der Abgleich mit „$peer“ ist noch nicht abgeschlossen. '
+          'Abbrechen beendet ihn auch auf „$peer“; bereits übernommene '
+          'Änderungen bleiben erhalten.\n\n'
+          'Zum Weitermachen musst du nicht hierbleiben: Der Abgleich läuft '
+          'auch im Hintergrund und bei gesperrtem Bildschirm weiter.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Weitermachen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Abbrechen'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) sync.dismissSession();
+  }
+
   Future<void> _finishAnyway() async {
     await s.finish();
     if (mounted) _go(_steps!.length - 1);
@@ -747,7 +782,7 @@ class _SessionGuideState extends State<_SessionGuide> {
       onBack: _index > 1 && !step.last && !s.applying && !broken
           ? () => _go(_index - 1)
           : null,
-      onClose: sync.dismissSession,
+      onClose: _close,
       stepKey: broken ? 'error' : _index,
       child: broken
           ? _Result(
@@ -993,7 +1028,9 @@ class _SessionGuideState extends State<_SessionGuide> {
           ? s.status
           : s.peerFinished || s.closed
           ? text
-          : '$text\n${s.peer.name} entscheidet noch.',
+          : '$text\n${s.peer.name} entscheidet noch. Du kannst schließen – '
+                'mync bleibt im Hintergrund verbunden, bis ${s.peer.name} '
+                'fertig ist.',
       actions: [
         FilledButton(
           onPressed: s.finished ? widget.sync.dismissSession : null,
@@ -1758,6 +1795,12 @@ class SyncBanner extends StatelessWidget {
               'zu entscheiden';
         } else if (s != null && !s.closed && !s.initiator && !s.ready) {
           text = '${s.peer.name} möchte abgleichen …';
+        } else if (s == null &&
+            sync.background != null &&
+            !sync.background!.closed) {
+          text =
+              '${sync.background!.peer.name} entscheidet noch · '
+              'Abgleich läuft im Hintergrund';
         }
         if (text == null) return const SizedBox.shrink();
         final theme = Theme.of(context);

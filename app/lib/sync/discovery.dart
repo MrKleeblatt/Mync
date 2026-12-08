@@ -30,6 +30,18 @@ Future<List<String>> localIpv4Addresses() async {
       }
     } catch (_) {} // Kanal fehlt (Tests)
   }
+  if (Platform.isLinux) {
+    // dart:io kennt keine Netzgröße – ohne sie würde nur das eigene /24
+    // durchsucht und z. B. in einem /22 das Handy nebenan übersehen
+    try {
+      final r = await Process.run('ip', ['-o', '-4', 'addr', 'show']);
+      for (final m in RegExp(
+        r'inet (\d+\.\d+\.\d+\.\d+)/(\d+)',
+      ).allMatches(r.stdout as String)) {
+        prefixes[m[1]!] = m[2];
+      }
+    } catch (_) {} // kein iproute2
+  }
   try {
     for (final i in await NetworkInterface.list(
       type: InternetAddressType.IPv4,

@@ -7,7 +7,10 @@ import 'package:media_kit/media_kit.dart' hide Track;
 
 import '../analysis/analysis_service.dart';
 import '../log.dart';
+import '../library/audiobooks.dart';
 import '../library/chapters.dart';
+import 'content_fds.dart';
+import '../library/track_sort.dart';
 import '../library/library.dart';
 import '../library/track.dart';
 import '../settings.dart';
@@ -90,8 +93,69 @@ class PlayerController extends ChangeNotifier {
   ChapterList chapters = ChapterList.empty;
   String? _chaptersFor;
 
+  // ─── Hörbücher ─────────────────────────────────────────────────────────
+
+  /// Hörbuch aus mehreren Dateien, zu dem der aktuelle Titel gehört: Dann
+  /// sind die Dateien die Kapitel und die Zeitleiste umfasst das ganze Buch.
+  Audiobook? get book {
+    final p = queue.current;
+    final b = p == null ? null : library.bookOf(p);
+    return b != null && b.multiFile ? b : null;
+  }
+
+  Duration get _bookOffset {
+    final b = book;
+    if (b == null) return Duration.zero;
+    final i = b.indexOf(queue.current!);
+    return i < 0 ? Duration.zero : b.offsets[i];
+  }
+
+  /// Position auf der Zeitleiste: im Hörbuch die Buchzeit, sonst im Titel.
+  Duration get timelinePosition => _bookOffset + position;
+
+  /// Länge der Zeitleiste: ganzes Hörbuch bzw. der Titel.
+  Duration get timelineDuration {
+    final b = book;
+    if (b != null) return b.total;
+    return duration > Duration.zero
+        ? duration
+        : (currentTrack?.duration ?? Duration.zero);
+  }
+
+  /// Springt auf der Zeitleiste an [d] – im Hörbuch notfalls in eine andere
+  /// Datei.
+  Future<void> seekTimeline(Duration d) async {
+    final b = book;
+    if (b == null) return seek(d);
+    final (i, into) = b.locate(d);
+    final path = b.files[i].path;
+    if (path == queue.current) return seek(into);
+    // dieselbe Datei in der Warteschlange, am nächsten an der aktuellen
+    var j = -1;
+    for (var k = 0; k < queue.items.length; k++) {
+      if (queue.items[k] == path &&
+          (j < 0 || (k - queue.index).abs() < (j - queue.index).abs())) {
+        j = k;
+      }
+    }
+    if (j < 0) {
+      await playTracks(b.paths, start: i, name: b.title);
+    } else {
+      await jumpTo(j);
+    }
+    if (into > Duration.zero) await _seekWhenLoaded(into);
+  }
+
+  /// Zuletzt gehörte Stelle je Hörbuch: Schlüssel → (Pfad, Position ms).
+  final Map<String, (String, int)> bookAt = {};
+
+  void _rememberBook(String cur, int ms) {
+    final b = library.bookOf(cur);
+    if (b != null && b.multiFile) bookAt[b.key] = (cur, ms);
+  }
+
   /// Index des aktuellen Kapitels (-1 = keins).
-  int get chapterIndex => chapters.indexAt(position);
+  int get chapterIndex => chapters.indexAt(timelinePosition);
   Chapter? get currentChapter {
     final i = chapterIndex;
     return i < 0 ? null : chapters.chapters[i];
@@ -104,6 +168,12 @@ class PlayerController extends ChangeNotifier {
     if (!force && path == _chaptersFor) return;
     _chaptersFor = path;
     chapters = ChapterList.empty;
+    // Hörbuch aus mehreren Dateien: die Dateien sind die Kapitel
+    final b = book;
+    if (b != null) {
+      chapters = b.chapters;
+      return;
+    }
     final t = path == null ? null : library.byPath(path);
     if (t == null) return;
     loadChapters(t, library.abs(t.path)).then((c) {
@@ -116,7 +186,7 @@ class PlayerController extends ChangeNotifier {
   /// Springt zum Kapitel [i].
   Future<void> jumpToChapter(int i) async {
     if (i < 0 || i >= chapters.length) return;
-    await seek(chapters.chapters[i].start);
+    await seekTimeline(chapters.chapters[i].start);
     if (!playing) await playPause();
   }
 
@@ -132,7 +202,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> previousChapter() async {
     final i = chapterIndex;
     if (i < 0) return previous();
-    final into = position - chapters.chapters[i].start;
+    final into = timelinePosition - chapters.chapters[i].start;
     if (into > const Duration(seconds: 3)) return jumpToChapter(i);
     if (i > 0) return jumpToChapter(i - 1);
     return previous();
@@ -173,6 +243,10 @@ class PlayerController extends ChangeNotifier {
     await applyAudioFilters();
 
     final state = await _store.load();
+    for (final e in ((state['books'] as Map?) ?? const {}).entries) {
+      final v = e.value as Map;
+      bookAt[e.key as String] = (v['path'] as String, (v['ms'] as num).toInt());
+    }
     for (final e in ((state['resume'] as Map?) ?? const {}).entries) {
       resume[e.key as String] = (e.value as num).toInt();
     }
@@ -212,6 +286,7 @@ class PlayerController extends ChangeNotifier {
               isLong(cur)) {
             resume[cur] = p.inMilliseconds;
           }
+          if (cur != null && !_switching) _rememberBook(cur, p.inMilliseconds);
           _save(delay: const Duration(seconds: 5));
           _checkCrossfade();
           _checkApplause();
@@ -242,18 +317,29 @@ class PlayerController extends ChangeNotifier {
     });
     await _openQueue(play: false);
     notifyListeners();
+    // die übrigen Warteschlangen im Hintergrund vorbereiten (Android)
+    unawaited(_prepare([for (final q in queues) ...q.items]));
   }
 
   static String _newId() =>
       DateTime.now().microsecondsSinceEpoch.toRadixString(36) +
       Random().nextInt(1 << 20).toRadixString(36);
 
+  /// Android: Dateideskriptoren der Warteschlange (siehe [ContentFds]).
+  final _fds = ContentFds();
+
+  String _uriOf(String rel) => MusicFs.mediaUri(library.abs(rel));
+
+  /// Öffnet die Deskriptoren für [paths] im Hintergrund vor (Android).
+  Future<void> _prepare(Iterable<String> paths) =>
+      _fds.prepare(paths.map(_uriOf));
+
   Media _media(String rel) {
     final start = isLong(rel) ? (resume[rel] ?? 0) : 0;
     _startUsed[rel] = start;
     if (start > 0) _debug('Start bei $start ms: $rel');
     return Media(
-      MusicFs.mediaUri(library.abs(rel)),
+      _fds.uriFor(_uriOf(rel)),
       start: start > 0 ? Duration(milliseconds: start) : null,
     );
   }
@@ -265,6 +351,9 @@ class PlayerController extends ChangeNotifier {
 
   /// Lange Datei (Hörbuch, Podcast …): Position wird je Datei gemerkt.
   bool isLong(String rel) {
+    // Hörbuch aus mehreren Dateien: Stelle je Buch (bookAt), nicht je Datei –
+    // sonst begänne ein früher angehörtes Kapitel mittendrin
+    if (library.bookOf(rel)?.multiFile ?? false) return false;
     final min = settings.resumeMinutes;
     if (min <= 0) return false;
     var ms = library.byPath(rel)?.info.durationMs ?? -1;
@@ -280,6 +369,14 @@ class PlayerController extends ChangeNotifier {
 
   /// Gemerkte Position verwerfen, wenn die Datei (fast) zu Ende gehört ist.
   void _forgetIfFinished(String rel) {
+    // Hörbuch zu Ende (letzte Datei fast durch): nächstes Mal von vorn
+    final b = library.bookOf(rel);
+    if (b != null && b.multiFile && rel == b.files.last.path) {
+      if (bookAt[b.key] case (final p, final at) when p == rel) {
+        final total = b.files.last.info.durationMs;
+        if (total > 0 && at >= total - 30000) bookAt.remove(b.key);
+      }
+    }
     final ms = resume[rel];
     if (ms == null) return;
     final total = library.byPath(rel)?.info.durationMs ?? 0;
@@ -311,10 +408,23 @@ class PlayerController extends ChangeNotifier {
     _switchedAt = DateTime.now();
     _opening = true;
     try {
+      final sw = Stopwatch()..start();
+      // neuen Titel/Warteschlange sofort zeigen, auch wenn das Vorbereiten
+      // der Dateien noch dauert
+      notifyListeners();
+      await _prepare(q.items);
+      final tPrep = sw.elapsedMilliseconds;
       await player.open(
         Playlist(q.items.map(_media).toList(), index: q.index),
         play: false,
       );
+      // Deskriptoren aller Warteschlangen behalten (Wechsel ohne Warten),
+      // die von nicht mehr vorhandenen freigeben
+      _fds.retainOnly({
+        for (final q in queues)
+          for (final p in q.items) _uriOf(p),
+      });
+      final tOpen = sw.elapsedMilliseconds;
       await _applyRepeat();
       if (q.positionMs > 0) {
         try {
@@ -326,6 +436,13 @@ class PlayerController extends ChangeNotifier {
         position = Duration(milliseconds: q.positionMs);
       }
       _loaded = true;
+      if (q.items.length > 50) {
+        _debug(
+          'Warteschlange geöffnet: ${q.items.length} Titel in '
+          '${sw.elapsedMilliseconds} ms (Dateien $tPrep ms, '
+          'mpv ${tOpen - tPrep} ms)',
+        );
+      }
       if (play) {
         await player.play();
       }
@@ -378,7 +495,11 @@ class PlayerController extends ChangeNotifier {
     if (q.repeat == QueueRepeat.off && q.index >= q.items.length - 1) {
       _endSession(byUser: false, completed: true);
       final cur = q.current;
-      if (cur != null) resume.remove(cur);
+      if (cur != null) {
+        resume.remove(cur);
+        final b = library.bookOf(cur);
+        if (b != null && cur == b.files.last.path) bookAt.remove(b.key);
+      }
       // Ende der Warteschlange: zurück an den Anfang, angehalten
       q.index = 0;
       q.positionMs = 0;
@@ -467,6 +588,10 @@ class PlayerController extends ChangeNotifier {
     'queues': [for (final q in queues) q.toJson()],
     'stats': {for (final e in stats.entries) e.key: e.value.toJson()},
     'resume': resume,
+    'books': {
+      for (final MapEntry(:key, value: (p, ms)) in bookAt.entries)
+        key: {'path': p, 'ms': ms},
+    },
   };
 
   Future<void> saveNow() {
@@ -491,6 +616,15 @@ class PlayerController extends ChangeNotifier {
     if (paths.isEmpty) return;
     _markUserSkip();
     if (_loaded) queue.positionMs = position.inMilliseconds;
+    // ganzes Hörbuch von vorn gewählt: an der zuletzt gehörten Stelle weiter
+    var resumeMs = 0;
+    final b = library.bookOf(paths.first);
+    if (start == 0 && b != null && listEquals(b.paths, paths)) {
+      if (bookAt[b.key] case (final p, final ms)) {
+        final i = paths.indexOf(p);
+        if (i >= 0) (start, resumeMs) = (i, ms);
+      }
+    }
     final same = queues.indexWhere((q) => listEquals(q.items, paths));
     if (same >= 0) {
       _current = same;
@@ -506,6 +640,7 @@ class PlayerController extends ChangeNotifier {
       _current = queues.length - 1;
     }
     queue.replace(paths, start: start);
+    queue.positionMs = resumeMs;
     _loaded = false;
     await _openQueue(play: true);
     _save();
@@ -644,6 +779,19 @@ class PlayerController extends ChangeNotifier {
       seekRelative(Duration(seconds: settings.seekStep * times));
 
   Future<void> seekRelative(Duration delta) async {
+    if (book != null) {
+      // im Hörbuch auch über Dateigrenzen hinweg
+      final target = timelinePosition + delta;
+      final end = timelineDuration;
+      await seekTimeline(
+        target < Duration.zero
+            ? Duration.zero
+            : target > end
+            ? end
+            : target,
+      );
+      return;
+    }
     final target = position + delta;
     await seek(target < Duration.zero ? Duration.zero : target);
   }
@@ -688,6 +836,7 @@ class PlayerController extends ChangeNotifier {
     final oldLen = queue.items.length;
     queue.playNext(paths);
     if (_loaded) {
+      await _prepare(paths);
       for (final p in paths) {
         await player.add(_media(p));
       }
@@ -706,6 +855,7 @@ class PlayerController extends ChangeNotifier {
     if (wasEmpty) {
       await _openQueue(play: false);
     } else if (_loaded) {
+      await _prepare(paths);
       for (final p in paths) {
         await player.add(_media(p));
       }
@@ -792,6 +942,27 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sortiert die laufende Warteschlange; der laufende Titel spielt an
+  /// derselben Stelle weiter.
+  Future<void> sortQueue(TrackSort sort) async {
+    if (queue.items.length < 2) return;
+    final wasPlaying = playing;
+    queue.positionMs = position.inMilliseconds;
+    (String, int) key(String p) {
+      final t = library.byPath(p);
+      return (p.split('/').last, t?.info.addedMs ?? 0);
+    }
+
+    queue.sortBy((a, b) {
+      final (na, aa) = key(a);
+      final (nb, ab) = key(b);
+      return sort.compare(na, aa, nb, ab);
+    });
+    if (_loaded) await _openQueue(play: wasPlaying);
+    _save();
+    notifyListeners();
+  }
+
   Future<void> clearQueue() async {
     queue.replace([]);
     await _openQueue(play: false);
@@ -801,14 +972,16 @@ class PlayerController extends ChangeNotifier {
 
   // ─── Mehrere Warteschlangen ────────────────────────────────────────────
 
+  /// Wechselt die Warteschlange. Lief gerade etwas, wird pausiert – die
+  /// andere Schlange startet erst auf ausdrücklichen Wunsch (Play).
   Future<void> switchQueue(int i) async {
     if (i == _current || i < 0 || i >= queues.length) return;
     _markUserSkip();
-    final wasPlaying = playing;
+    if (playing) await player.pause();
     if (_loaded) queue.positionMs = position.inMilliseconds;
     _current = i;
     _loaded = false;
-    await _openQueue(play: wasPlaying);
+    await _openQueue(play: false);
     _save();
     notifyListeners();
   }
@@ -863,6 +1036,7 @@ class PlayerController extends ChangeNotifier {
     if (i < _current || _current >= queues.length) {
       _current = max(0, _current - 1);
     }
+    notifyListeners(); // Liste sofort aktualisieren, nicht erst nach dem Laden
     if (deletingCurrent) {
       _loaded = false;
       await _openQueue(play: false);
@@ -907,8 +1081,9 @@ class PlayerController extends ChangeNotifier {
   /// Aufdrehen weiter – nicht, wenn der Nutzer selbst pausiert hat).
   bool _pausedByVolume = false;
 
-  /// Android: Medienlautstärke des Systems (Lautstärketasten) – bei 0
-  /// pausieren, beim Aufdrehen weiter (nur nach dieser Pause).
+  /// Lautstärke des Systems (Android: Medienlautstärke/Lautstärketasten,
+  /// Linux: Standard-Ausgabegerät, stumm = 0) – bei 0 pausieren, beim
+  /// Aufdrehen weiter (nur nach dieser Pause).
   Future<void> onSystemVolume(int level) async {
     if (level <= 0 && playing) {
       _pausedByVolume = true;

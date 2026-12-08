@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Benachrichtigungssymbol wird nur aus Dart per Name verwendet: nicht entfernen -->
+<!-- Symbole, die nur per Name zur Laufzeit gesucht werden: nicht entfernen.
+     ic_stat_mync: Benachrichtigungssymbol (aus Dart). audio_service_*: Knöpfe
+     der Mediensitzung – fehlen sie, scheitert jedes setState mit „You must
+     specify an icon resource id to build a CustomAction“ (Spulen), und Android
+     erfährt nie, dass mync spielt (keine Benachrichtigung, kein
+     Vordergrunddienst, keine Steuerung auf dem Sperrbildschirm). -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_stat_mync" />
+    tools:keep="@drawable/ic_stat_mync,@drawable/audio_service_*" />

@@ -1,7 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../keys/key_config.dart';
+import 'fog_background.dart';
+import 'global_shortcuts.dart';
+import 'pane.dart';
+import 'sound_sheets.dart';
 import 'library_page.dart';
 import 'now_playing.dart';
 import 'stats_page.dart';
@@ -89,6 +96,39 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _registerCommands();
+  }
+
+  /// Was die Tastenbelegung (GlobalShortcuts) von der Oberfläche braucht.
+  void _registerCommands() {
+    AppCommands.context = () => mounted ? context : null;
+    AppCommands.goto = _go;
+    AppCommands.search = _search;
+    AppCommands.rescan = () => context.library.refresh();
+    AppCommands.root = () {
+      _go(0);
+      _libraryKey.currentState?.goRoot();
+    };
+    AppCommands.parent = () {
+      if (_index == 0) _libraryKey.currentState?.handleBack();
+    };
+    AppCommands.nowPlaying = () {
+      if (context.player.currentTrack != null) _openNowPlaying();
+    };
+    AppCommands.queuePicker = () => showQueuePicker(context, context.player);
+    AppCommands.sound = () => showSoundSheet(context);
+    AppCommands.speed = () => showSpeedDialog(context);
+    AppCommands.sleepTimer = () => showSleepTimer(context);
+  }
+
+  /// Suche im gerade offenen Ordner (Strg+F bzw. „/“).
+  void _search() {
+    // ggf. den Wiedergabebildschirm o. Ä. schließen
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _go(0);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _libraryKey.currentState?.focusSearch(),
+    );
   }
 
   /// Tastatur zugeklappt (z. B. per Zurück-Taste): Cursor aus dem Textfeld
@@ -140,20 +180,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   Widget _page(int index) => switch (index) {
     0 => LibraryPage(key: _libraryKey),
-    1 => QueuesPage(key: _queuesKey),
+    1 => Pane(
+      id: 'queue',
+      child: QueuesPage(key: _queuesKey),
+    ),
     2 => const StatsPage(),
     3 => const SyncPage(),
     _ => const SettingsPage(),
-  };
-
-  Map<ShortcutActivator, VoidCallback> _shortcuts() => {
-    const SingleActivator(LogicalKeyboardKey.f5): context.library.refresh,
-    const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-      _go(0);
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _libraryKey.currentState?.focusSearch(),
-      );
-    },
   };
 
   @override
@@ -171,16 +204,34 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         }
       });
     }
+    final linux = Platform.isLinux;
     Widget body = wide
-        ? _page(_index)
+        ? (linux
+              ? _FadeIn(key: ValueKey(_index), child: _page(_index))
+              : _page(_index))
         : ScrollConfiguration(
             // Wischen auch mit Maus/Touchpad (schmales Fenster am PC)
             behavior: ScrollConfiguration.of(context)
                 .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-            child: PageView(
-              controller: _pages,
-              onPageChanged: (p) => setState(() => _index = _destOf(p)),
-              children: [for (final p in _swipePages()) _KeepAlive(p)],
+            // Senkrechtes Scrollen in den Listen hat Vorrang: Der Wechsel
+            // zwischen den Reitern beginnt erst nach deutlich mehr
+            // waagerechtem Weg (die Seiten selbst behalten die normale
+            // Schwelle), sonst springt man beim schrägen Scrollen um
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                gestureSettings: const DeviceGestureSettings(touchSlop: 44),
+              ),
+              child: PageView(
+                controller: _pages,
+                onPageChanged: (p) => setState(() => _index = _destOf(p)),
+                children: [
+                  for (final p in _swipePages())
+                    MediaQuery(
+                      data: MediaQuery.of(context),
+                      child: _KeepAlive(p),
+                    ),
+                ],
+              ),
             ),
           );
     if (sidePanel) {
@@ -194,8 +245,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             width: 360,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Card.filled(
-                clipBehavior: Clip.antiAlias,
+              // eigener Bereich (Tab, C-w l …); aktiv = Rahmen in Akzentfarbe
+              child: Pane(
+                id: 'queue',
+                builder: (context, active, child) => Card.filled(
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(linux ? 4 : 12),
+                    side: active
+                        ? BorderSide(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 1.5,
+                          )
+                        : BorderSide.none,
+                  ),
+                  child: child,
+                ),
                 child: const QueuesPage(compact: true),
               ),
             ),
@@ -226,28 +291,36 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 Expanded(
                   child: Row(
                     children: [
-                      NavigationRail(
-                        selectedIndex: _index,
-                        onDestinationSelected: (i) =>
-                            setState(() => _index = i),
-                        labelType: NavigationRailLabelType.all,
-                        groupAlignment: 0, // Navigation senkrecht mittig
-                        destinations: [
-                          for (final d in _dests)
-                            NavigationRailDestination(
-                              icon: Tooltip(
-                                message: d.label,
-                                child: Icon(d.icon),
+                      if (linux)
+                        _Sidebar(
+                          selected: _index,
+                          onSelect: (i) => setState(() => _index = i),
+                        )
+                      else
+                        NavigationRail(
+                          selectedIndex: _index,
+                          onDestinationSelected: (i) =>
+                              setState(() => _index = i),
+                          labelType: NavigationRailLabelType.all,
+                          groupAlignment: 0, // Navigation senkrecht mittig
+                          destinations: [
+                            for (final d in _dests)
+                              NavigationRailDestination(
+                                icon: Tooltip(
+                                  message: d.label,
+                                  child: Icon(d.icon),
+                                ),
+                                selectedIcon: Tooltip(
+                                  message: d.label,
+                                  child: Icon(d.selected),
+                                ),
+                                label: Text(d.label),
                               ),
-                              selectedIcon: Tooltip(
-                                message: d.label,
-                                child: Icon(d.selected),
-                              ),
-                              label: Text(d.label),
-                            ),
-                        ],
+                          ],
+                        ),
+                      Expanded(
+                        child: Pane(id: 'main', child: body),
                       ),
-                      Expanded(child: body),
                     ],
                   ),
                 ),
@@ -261,7 +334,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 children: [
                   const UpdateBanner(),
                   SyncBanner(onOpen: () => _go(3)),
-                  Expanded(child: body),
+                  Expanded(
+                    child: Pane(id: 'main', child: body),
+                  ),
                 ],
               ),
             ),
@@ -290,7 +365,244 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      child: CallbackShortcuts(bindings: _shortcuts(), child: scaffold),
+      // Linux: ruhiger Nebel hinter dem ganzen Fenster
+      child: FogBackground(child: scaffold),
+    );
+  }
+}
+
+/// Neue Seite blendet kurz ein und rückt dabei ein Stück nach oben.
+class _FadeIn extends StatelessWidget {
+  const _FadeIn({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 220),
+    curve: Curves.easeOutCubic,
+    child: child,
+    builder: (context, v, child) => Opacity(
+      opacity: v,
+      // Bei Deckkraft 0 ließe Flutter die Semantik aus – wandert dann eine
+      // Seite mit GlobalKey herein (schmal → breit), bricht das Bild mit
+      // einer Assertion ab.
+      alwaysIncludeSemantics: true,
+      child: Transform.translate(offset: Offset(0, 12 * (1 - v)), child: child),
+    ),
+  );
+}
+
+/// Seitenleiste unter Linux (wie die „Orte“ in Dolphin/Nautilus): Symbol
+/// und Name nebeneinander, die Auswahl gleitet als Markierung mit.
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({required this.selected, required this.onSelect});
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  static const _rowHeight = 38.0;
+  static const _gap = 2.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return Container(
+      width: 208,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.18),
+        border: Border(right: BorderSide(color: theme.dividerColor)),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 0, 14),
+            child: Row(
+              children: [
+                Icon(Icons.graphic_eq, color: c.primary, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'mync',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Stack(
+            children: [
+              // gleitende Markierung hinter dem gewählten Eintrag
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                top: selected * (_rowHeight + _gap),
+                left: 0,
+                right: 0,
+                height: _rowHeight,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border(
+                      left: BorderSide(color: c.primary, width: 3),
+                    ),
+                  ),
+                ),
+              ),
+              Column(
+                children: [
+                  for (final (i, d) in _dests.indexed)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: _gap),
+                      child: _SidebarItem(
+                        dest: d,
+                        selected: i == selected,
+                        height: _rowHeight,
+                        onTap: () => onSelect(i),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const Spacer(),
+          const _ModeBadge(),
+        ],
+      ),
+    );
+  }
+}
+
+/// Modus wie in der Statuszeile von Helix („NOR“ / „INS“) und eine gerade
+/// angefangene Tastenfolge – nur mit der Vorlage „helix“.
+class _ModeBadge extends StatelessWidget {
+  const _ModeBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final cfg = KeyConfig.instance;
+    if (cfg == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([cfg, GlobalShortcuts.mode]),
+      builder: (context, _) {
+        if (cfg.keymap.preset != 'helix') return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        final c = theme.colorScheme;
+        final ins = GlobalShortcuts.mode.value == 'INS';
+        final bg = ins ? c.tertiary : c.primary;
+        return Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  GlobalShortcuts.mode.value,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: ins ? c.onTertiary : c.onPrimary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                ins ? 'Esc: Normalmodus' : '? Hilfe · : Befehle',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: c.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SidebarItem extends StatefulWidget {
+  const _SidebarItem({
+    required this.dest,
+    required this.selected,
+    required this.height,
+    required this.onTap,
+  });
+  final _Dest dest;
+  final bool selected;
+  final double height;
+  final VoidCallback onTap;
+
+  @override
+  State<_SidebarItem> createState() => _SidebarItemState();
+}
+
+class _SidebarItemState extends State<_SidebarItem> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final sel = widget.selected;
+    final fg = sel ? c.primary : (_hover ? c.onSurface : c.onSurfaceVariant);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: widget.height,
+          padding: EdgeInsets.only(left: _hover && !sel ? 16 : 12),
+          decoration: BoxDecoration(
+            color: _hover && !sel
+                ? c.onSurface.withValues(alpha: 0.05)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, a) =>
+                    ScaleTransition(scale: a, child: child),
+                child: Icon(
+                  sel ? widget.dest.selected : widget.dest.icon,
+                  key: ValueKey(sel),
+                  size: 20,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 150),
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                    color: fg,
+                    fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                  child: Text(
+                    widget.dest.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

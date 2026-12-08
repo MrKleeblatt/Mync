@@ -1,8 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../library/track.dart';
+import '../library/track_sort.dart';
 import '../core/music_fs.dart';
 import 'folder_picker.dart';
+import 'pane.dart';
 import 'global_shortcuts.dart';
+import 'menu_sheet.dart';
 import 'scope.dart';
 import 'status_line.dart';
 import 'track_actions.dart';
@@ -22,6 +28,15 @@ class LibraryPageState extends State<LibraryPage> {
   final _folderKey = GlobalKey<FolderViewState>();
   String _query = '';
 
+  /// Offener Ordner der Ordneransicht – dort wird gesucht.
+  String _folder = '';
+
+  /// Suche über alles statt nur im offenen Ordner.
+  bool _everywhere = false;
+
+  String get _scope => _everywhere ? '' : _folder;
+  String get _folderName => _folder.split('/').last;
+
   @override
   void dispose() {
     _search.dispose();
@@ -31,12 +46,27 @@ class LibraryPageState extends State<LibraryPage> {
 
   void focusSearch() => searchFocus.requestFocus();
 
+  /// Zum Musikordner (Suche schließen).
+  void goRoot() {
+    if (_query.isNotEmpty) {
+      _search.clear();
+      setState(() {
+        _query = '';
+        _everywhere = false;
+      });
+    }
+    _folderKey.currentState?.goRoot();
+  }
+
   /// Zurücktaste: erst die Suche schließen, dann Ordner für Ordner nach
   /// oben. false, wenn nichts mehr zurückzugehen ist.
   bool handleBack() {
     if (_query.isNotEmpty) {
       _search.clear();
-      setState(() => _query = '');
+      setState(() {
+        _query = '';
+        _everywhere = false;
+      });
       return true;
     }
     return _folderKey.currentState?.goUp() ?? false;
@@ -68,14 +98,24 @@ class LibraryPageState extends State<LibraryPage> {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              // Linux: etwas mehr Luft um das Suchfeld
+              padding: Platform.isLinux
+                  ? const EdgeInsets.fromLTRB(16, 18, 8, 10)
+                  : const EdgeInsets.fromLTRB(16, 12, 8, 4),
               child: Row(
                 children: [
                   Expanded(
                     child: SearchBar(
+                      padding: Platform.isLinux
+                          ? const WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(horizontal: 12),
+                            )
+                          : null,
                       controller: _search,
                       focusNode: searchFocus,
-                      hintText: 'Suche${keyHint('Strg+F')}',
+                      hintText: _folder.isEmpty
+                          ? 'Suche${keyHintFor('search')}'
+                          : 'In „$_folderName“ suchen${keyHintFor('search')}',
                       leading: const Icon(Icons.search),
                       trailing: [
                         if (_query.isNotEmpty)
@@ -83,7 +123,10 @@ class LibraryPageState extends State<LibraryPage> {
                             icon: const Icon(Icons.close),
                             onPressed: () {
                               _search.clear();
-                              setState(() => _query = '');
+                              setState(() {
+                                _query = '';
+                                _everywhere = false;
+                              });
                             },
                           ),
                       ],
@@ -112,7 +155,9 @@ class LibraryPageState extends State<LibraryPage> {
             if (lib.scanning) _ScanStatus(progress: lib.scanProgress),
             if (lib.status != null && !lib.scanning)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding: Platform.isLinux
+                    ? const EdgeInsets.fromLTRB(20, 0, 20, 6)
+                    : const EdgeInsets.symmetric(horizontal: 20),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: StatusLine(lib.status, dense: true),
@@ -142,25 +187,54 @@ class LibraryPageState extends State<LibraryPage> {
                   ),
                 ),
               ),
-            if (_query.isNotEmpty)
-              Expanded(
-                child: _SearchResults(
-                  query: _query,
-                  onOpenFolder: (f) {
-                    _search.clear();
-                    setState(() => _query = '');
-                    _folderKey.currentState?.open(f);
-                  },
-                ),
-              )
-            else
-              Expanded(
-                child: !lib.loaded
-                    ? const Center(child: CircularProgressIndicator())
-                    : lib.tracks.isEmpty
-                    ? _EmptyLibrary(onScan: _scan, onPick: _pickFolder)
-                    : FolderView(key: _folderKey),
+            if (_query.isNotEmpty && _folder.isNotEmpty)
+              _ScopeRow(
+                folder: _folderName,
+                everywhere: _everywhere,
+                onToggle: () => setState(() => _everywhere = !_everywhere),
               ),
+            Expanded(
+              // Die Ordneransicht bleibt beim Suchen erhalten (verdeckt),
+              // damit man danach im selben Ordner weitermacht.
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(
+                    offstage: _query.isNotEmpty,
+                    child: TickerMode(
+                      enabled: _query.isEmpty,
+                      child: !lib.loaded
+                          ? const Center(child: CircularProgressIndicator())
+                          : lib.tracks.isEmpty
+                          ? _EmptyLibrary(onScan: _scan, onPick: _pickFolder)
+                          : FolderView(
+                              key: _folderKey,
+                              onFolder: (f) {
+                                if (mounted && f != _folder) {
+                                  setState(() => _folder = f);
+                                }
+                              },
+                            ),
+                    ),
+                  ),
+                  if (_query.isNotEmpty)
+                    Positioned.fill(
+                      child: _SearchResults(
+                        query: _query,
+                        under: _scope,
+                        onOpenFolder: (f) {
+                          _search.clear();
+                          setState(() {
+                            _query = '';
+                            _everywhere = false;
+                          });
+                          _folderKey.currentState?.open(f);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ],
         );
       },
@@ -210,16 +284,62 @@ class _EmptyLibrary extends StatelessWidget {
   }
 }
 
+/// „In „Bands“ · Überall suchen“ – Umfang der Suche umschalten.
+class _ScopeRow extends StatelessWidget {
+  const _ScopeRow({
+    required this.folder,
+    required this.everywhere,
+    required this.onToggle,
+  });
+  final String folder;
+  final bool everywhere;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 16, 4),
+      child: Row(
+        children: [
+          Icon(
+            everywhere ? Icons.public : Icons.folder_open,
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            everywhere ? 'Überall' : 'In „$folder“',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            onPressed: onToggle,
+            child: Text(everywhere ? 'Nur in „$folder“' : 'Überall suchen'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SearchResults extends StatelessWidget {
-  const _SearchResults({required this.query, required this.onOpenFolder});
+  const _SearchResults({
+    required this.query,
+    required this.onOpenFolder,
+    this.under = '',
+  });
   final String query;
   final ValueChanged<String> onOpenFolder;
+
+  /// Nur unterhalb dieses Ordners suchen (leer = überall).
+  final String under;
 
   @override
   Widget build(BuildContext context) {
     final lib = context.library;
-    final tracks = lib.search(query);
-    final folders = lib.searchFolders(query).take(20).toList();
+    final tracks = lib.search(query, under: under);
+    final folders = lib.searchFolders(query, under: under).take(20).toList();
     if (tracks.isEmpty && folders.isEmpty) {
       return const Center(child: Text('Keine Treffer'));
     }
@@ -232,12 +352,7 @@ class _SearchResults extends StatelessWidget {
             _SectionTitle('Ordner (${folders.length})', Icons.folder_outlined),
             for (final f in folders)
               GestureDetector(
-                onSecondaryTapUp: (d) => showTrackMenu(
-                  context,
-                  lib.tracksBelow(f),
-                  actions: groupActions,
-                  title: f.split('/').last,
-                ),
+                onSecondaryTapUp: (d) => showFolderMenu(context, f),
                 child: ListTile(
                   leading: const Icon(Icons.folder),
                   title: Text(f.split('/').last),
@@ -277,7 +392,10 @@ class _SectionTitle extends StatelessWidget {
 // ─── Ordner ──────────────────────────────────────────────────────────────
 
 class FolderView extends StatefulWidget {
-  const FolderView({super.key});
+  const FolderView({super.key, this.onFolder});
+
+  /// Meldet den offenen Ordner (für die Suche darin).
+  final ValueChanged<String>? onFolder;
 
   @override
   State<FolderView> createState() => FolderViewState();
@@ -286,15 +404,85 @@ class FolderView extends StatefulWidget {
 class FolderViewState extends State<FolderView>
     with AutomaticKeepAliveClientMixin {
   String _folder = '';
+  String? _reported;
+
+  // ─── Auswahl wie bei Yazi ──────────────────────────────────────────────
+  // Mit der Tastatur ist immer eine Zeile gewählt: beim Betreten eines
+  // Ordners die erste (bzw. die dort zuletzt gewählte), beim Zurückgehen
+  // der Ordner, aus dem man kam. Mausbedienung bleibt davon unberührt.
+
+  /// Fokusknoten je Zeile: `up`, `d:Ordner`, `t:Pfad`.
+  final _nodes = <String, FocusNode>{};
+
+  /// Zuletzt gewählte Zeile je Ordner.
+  final _cursor = <String, String>{};
+
+  FocusNode _node(String key) => _nodes.putIfAbsent(key, () {
+    final n = FocusNode(debugLabel: key);
+    n.addListener(() {
+      if (n.hasPrimaryFocus) _cursor[_folder] = key;
+    });
+    return n;
+  });
+
+  /// Wurde gerade mit der Tastatur in dieser Liste gewählt?
+  bool get _hasCursor => _nodes.values.any((n) => n.hasPrimaryFocus);
+
+  /// Ordner wechseln; mit Tastatur-Auswahl danach [select] bzw. die zuletzt
+  /// gewählte bzw. erste Zeile wählen.
+  void _go(String to, {String? select}) {
+    final keyboard = _hasCursor;
+    setState(() => _folder = to);
+    if (!keyboard) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _select(select ?? _cursor[to]),
+    );
+  }
+
+  void _select(String? key) {
+    var n = key == null ? null : _nodes[key];
+    if (n == null || n.context == null) {
+      final lib = context.library;
+      final subs = lib.subfolders(_folder);
+      final tracks = lib.tracksIn(_folder);
+      final first = subs.isNotEmpty
+          ? 'd:${_join(subs.first.$1)}'
+          : tracks.isNotEmpty
+          ? 't:${tracks.first.path}'
+          : 'up';
+      n = _nodes[first];
+    }
+    if (n == null || n.context == null) return;
+    n.requestFocus();
+    Scrollable.ensureVisible(
+      n.context!,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final n in _nodes.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Gerade offener Ordner (relativ, leer = Musikordner).
+  String get folder => _folder;
 
   /// Öffnet einen Ordner (z. B. aus der Suche).
-  void open(String folder) => setState(() => _folder = folder);
+  void open(String folder) => _go(folder);
 
-  /// Zurücktaste: einen Ordner nach oben; false im Musikordner selbst.
+  /// Zum Musikordner (g h).
+  void goRoot() => _go('');
+
+  /// Zurücktaste bzw. h: einen Ordner nach oben, dort ist der Ordner
+  /// gewählt, aus dem man kommt; false im Musikordner selbst.
   bool goUp() {
     if (_folder.isEmpty) return false;
     final i = _folder.lastIndexOf('/');
-    setState(() => _folder = i < 0 ? '' : _folder.substring(0, i));
+    _go(i < 0 ? '' : _folder.substring(0, i), select: 'd:$_folder');
     return true;
   }
 
@@ -312,6 +500,13 @@ class FolderViewState extends State<FolderView>
   }
 
   Widget _build(BuildContext context) {
+    if (_reported != _folder) {
+      _reported = _folder;
+      final f = _folder;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => widget.onFolder?.call(f),
+      );
+    }
     final lib = context.library;
     final subs = lib.subfolders(_folder);
     final tracks = lib.tracksIn(_folder);
@@ -322,57 +517,82 @@ class FolderViewState extends State<FolderView>
         // Brotkrumen
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: Platform.isLinux
+              ? const EdgeInsets.fromLTRB(8, 4, 8, 8)
+              : const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: Row(
             children: [
               TextButton.icon(
-                onPressed: () => setState(() => _folder = ''),
+                onPressed: () => _go(''),
                 icon: const Icon(Icons.home, size: 18),
                 label: const Text('Musik'),
               ),
               for (var i = 0; i < parts.length; i++) ...[
                 const Icon(Icons.chevron_right, size: 18),
                 TextButton(
-                  onPressed: () => setState(
-                    () => _folder = parts.sublist(0, i + 1).join('/'),
-                  ),
+                  onPressed: () => _go(parts.sublist(0, i + 1).join('/')),
                   child: Text(parts[i]),
                 ),
               ],
             ],
           ),
         ),
-        if (_folder.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.arrow_upward),
-            title: const Text('..'),
-            onTap: () => setState(
-              () => _folder = parts.length <= 1
-                  ? ''
-                  : parts.sublist(0, parts.length - 1).join('/'),
+        // Sortierung (gilt für alle Ordner und fürs Abspielen eines Ordners)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: TextButton.icon(
+              onPressed: () async {
+                final settings = context.settings;
+                final cur = lib.folderSort;
+                final s = await showActionSheet<TrackSort>(
+                  context,
+                  title: 'Sortieren',
+                  subtitle: 'Ordner und Titel',
+                  icon: Icons.sort,
+                  items: [
+                    for (final s in TrackSort.values)
+                      MenuItem(s, s.icon, s.label, selected: s == cur),
+                  ],
+                );
+                if (s != null) await settings.setFolderSort(s.id);
+              },
+              icon: const Icon(Icons.sort, size: 18),
+              label: Text(lib.folderSort.label),
             ),
           ),
-        for (final (name, count) in subs)
+        ),
+        if (_folder.isNotEmpty)
+          ListTile(
+            focusNode: _node('up'),
+            leading: const Icon(Icons.arrow_upward),
+            title: const Text('..'),
+            onTap: goUp,
+          ),
+        for (final (name, count, book) in [
+          for (final (n, c) in subs) (n, c, lib.bookIn(_join(n))),
+        ])
           GestureDetector(
-            onSecondaryTapUp: (d) => showTrackMenu(
-              context,
-              lib.tracksBelow(_join(name)),
-              actions: groupActions,
-              title: name,
-            ),
-            child: ListTile(
-              leading: const Icon(Icons.folder),
-              title: Text(name),
-              subtitle: Text('$count Titel'),
-              onTap: () => setState(() => _folder = _join(name)),
-              trailing: Builder(
-                builder: (c) => IconButton(
-                  icon: const Icon(Icons.more_vert),
-                  onPressed: () => showTrackMenu(
-                    c,
-                    lib.tracksBelow(_join(name)),
-                    actions: groupActions,
-                    title: name,
+            onSecondaryTapUp: (d) => showFolderMenu(context, _join(name)),
+            child: RowActions(
+              onMenu: () => showFolderMenu(context, _join(name)),
+              child: ListTile(
+                focusNode: _node('d:${_join(name)}'),
+                leading: Icon(book == null ? Icons.folder : Icons.menu_book),
+                title: Text(name),
+                subtitle: Text(
+                  book == null
+                      ? '$count Titel'
+                      : 'Hörbuch · ${book.files.length} '
+                            '${book.multiFile ? 'Kapitel' : 'Datei'} · '
+                            '${formatDuration(book.total)}',
+                ),
+                onTap: () => _go(_join(name)),
+                trailing: Builder(
+                  builder: (c) => IconButton(
+                    icon: const Icon(Icons.more_vert),
+                    onPressed: () => showFolderMenu(c, _join(name)),
                   ),
                 ),
               ),
@@ -381,7 +601,14 @@ class FolderViewState extends State<FolderView>
         if (subs.isNotEmpty && tracks.isNotEmpty) const Divider(),
       ],
     );
-    return TrackListView(tracks: tracks, header: header, tapOpensMenu: true);
+    return TrackListView(
+      // je Ordner eine eigene Liste: beginnt oben
+      key: ValueKey(_folder),
+      tracks: tracks,
+      header: header,
+      tapOpensMenu: true,
+      focusNodeFor: _node,
+    );
   }
 
   String _join(String name) => _folder.isEmpty ? name : '$_folder/$name';

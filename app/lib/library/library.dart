@@ -10,7 +10,9 @@ import '../core/mync_core.dart';
 import '../core/music_fs.dart';
 import '../log.dart';
 import '../settings.dart';
+import 'audiobooks.dart';
 import 'track.dart';
+import 'track_sort.dart';
 
 /// Die Musikbibliothek: liest das Manifest über den Zig-Kern, liefert
 /// Ordner- und Titelansichten, Suche und Cover.
@@ -80,6 +82,37 @@ class Library extends ChangeNotifier {
   }
 
   int _hide = 0;
+  String _sortId = 'name';
+  String _marked = '';
+
+  // ─── Hörbücher ─────────────────────────────────────────────────────────
+
+  Map<String, Audiobook>? _books;
+  Map<String, Audiobook> get _bookMap =>
+      _books ??= groupAudiobooks(_all, settings.audiobookFolders);
+
+  /// Hörbuch, zu dem [rel] gehört (null: kein Hörbuch).
+  Audiobook? bookOf(String rel) => _bookMap[rel];
+
+  /// Alle Titel unter [folder] bilden genau ein Hörbuch → dieses.
+  Audiobook? bookIn(String folder) {
+    final prefix = folder.isEmpty ? '' : '$folder/';
+    Audiobook? book;
+    for (final t in _visible) {
+      if (!t.path.startsWith(prefix)) continue;
+      final b = _bookMap[t.path];
+      if (b == null || (book != null && b != book)) return null;
+      book = b;
+    }
+    return book;
+  }
+
+  /// Ordner [folder] von Hand als Hörbuch markiert?
+  bool isMarkedAudiobook(String folder) =>
+      settings.audiobookFolders.contains(folder);
+
+  /// Sortierung der Ordneransicht (Einstellung).
+  TrackSort get folderSort => TrackSort.fromId(settings.folderSort);
   String _config = '';
 
   String get _currentConfig => jsonEncode([
@@ -89,6 +122,15 @@ class Library extends ChangeNotifier {
   ]);
 
   void _onSettings() {
+    if (settings.audiobookFolders.join('\n') != _marked) {
+      _marked = settings.audiobookFolders.join('\n');
+      _books = null;
+      notifyListeners();
+    }
+    if (settings.folderSort != _sortId) {
+      _sortId = settings.folderSort;
+      notifyListeners();
+    }
     if (settings.hideShorterThan != _hide) {
       _hide = settings.hideShorterThan;
       _rebuild();
@@ -398,6 +440,7 @@ class Library extends ChangeNotifier {
   }
 
   void _rebuild() {
+    _books = null;
     final minMs = settings.hideShorterThan * 1000;
     _visible = minMs <= 0
         ? _all
@@ -408,10 +451,12 @@ class Library extends ChangeNotifier {
 
   // ─── Ordner ────────────────────────────────────────────────────────────
 
-  /// Unterordner direkt unter [folder] ('' = Wurzel), mit Anzahl Titel.
+  /// Unterordner direkt unter [folder] ('' = Wurzel), mit Anzahl Titel,
+  /// sortiert nach [folderSort] (Alter eines Ordners: sein neuester Titel).
   List<(String name, int count)> subfolders(String folder) {
     final prefix = folder.isEmpty ? '' : '$folder/';
     final counts = <String, int>{};
+    final newest = <String, int>{};
     for (final t in _visible) {
       if (!t.path.startsWith(prefix)) continue;
       final rest = t.path.substring(prefix.length);
@@ -419,38 +464,63 @@ class Library extends ChangeNotifier {
       if (i < 0) continue;
       final name = rest.substring(0, i);
       counts[name] = (counts[name] ?? 0) + 1;
+      newest[name] = max(newest[name] ?? 0, t.info.addedMs);
     }
+    final sort = folderSort;
     return counts.entries.map((e) => (e.key, e.value)).toList()
-      ..sort((a, b) => compareText(a.$1, b.$1));
+      ..sort((a, b) => sort.compare(a.$1, newest[a.$1]!, b.$1, newest[b.$1]!));
   }
 
-  /// Titel direkt in [folder], nach Dateiname sortiert.
-  List<Track> tracksIn(String folder) =>
-      _visible.where((t) => t.folder == folder).toList()
-        ..sort((a, b) => compareText(a.fileName, b.fileName));
+  /// Titel direkt in [folder], sortiert nach [folderSort].
+  /// Ein Hörbuch-Ordner immer in Hörreihenfolge.
+  List<Track> tracksIn(String folder) {
+    final list = _visible.where((t) => t.folder == folder).toList();
+    if (bookIn(folder) != null) return list..sort(compareAlbumOrder);
+    return list..sort(folderSort.compareTracks);
+  }
 
-  /// Alle Titel in [folder] und darunter.
+  /// Alle Titel in [folder] und darunter: nach Name ordnerweise wie in der
+  /// Ansicht, nach Alter über alle Unterordner hinweg.
   List<Track> tracksBelow(String folder) {
     final prefix = folder.isEmpty ? '' : '$folder/';
-    return _visible.where((t) => t.path.startsWith(prefix)).toList()
-      ..sort((a, b) => compareText(a.path, b.path));
+    if (bookIn(folder) case final b?) {
+      return [
+        for (final t in b.files)
+          if (t.path.startsWith(prefix)) t,
+      ];
+    }
+    final sort = folderSort;
+    return _visible.where((t) => t.path.startsWith(prefix)).toList()..sort(
+      (a, b) => sort.byAge
+          ? sort.compareTracks(a, b)
+          : sort.compare(a.path, 0, b.path, 0),
+    );
   }
 
   // ─── Suche ─────────────────────────────────────────────────────────────
 
-  List<Track> search(String query) {
+  /// Titel, die alle Suchwörter enthalten – nur unterhalb von [under]
+  /// (relativer Ordner, leer = überall).
+  List<Track> search(String query, {String under = ''}) {
     final words = query
         .toLowerCase()
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
     if (words.isEmpty) return const [];
-    return _visible.where((t) => words.every(t.searchText.contains)).toList()
+    final prefix = under.isEmpty ? '' : '$under/';
+    return _visible
+        .where(
+          (t) =>
+              t.path.startsWith(prefix) && words.every(t.searchText.contains),
+        )
+        .toList()
       ..sort((a, b) => compareText(a.title, b.title));
   }
 
-  /// Ordner, deren Pfad alle Suchwörter enthält (kürzeste zuerst).
-  List<String> searchFolders(String query) {
+  /// Ordner, deren Pfad alle Suchwörter enthält (kürzeste zuerst) – nur
+  /// unterhalb von [under]; verglichen wird der Teil des Pfads darunter.
+  List<String> searchFolders(String query, {String under = ''}) {
     final words = query
         .toLowerCase()
         .split(RegExp(r'\s+'))
@@ -465,8 +535,10 @@ class Library extends ChangeNotifier {
         f = i < 0 ? '' : f.substring(0, i);
       }
     }
+    final prefix = under.isEmpty ? '' : '$under/';
     final hits = folders.where((f) {
-      final l = f.toLowerCase();
+      if (!f.startsWith(prefix)) return false;
+      final l = f.substring(prefix.length).toLowerCase();
       return words.every(l.contains);
     }).toList();
     hits.sort((a, b) {

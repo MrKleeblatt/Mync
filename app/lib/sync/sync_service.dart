@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../log.dart';
 import 'channel.dart';
+import 'keep_alive.dart';
 import 'discovery.dart';
 import 'mdns.dart';
 import 'sync_session.dart';
@@ -45,6 +46,7 @@ class SyncService extends ChangeNotifier {
     required this.deviceName,
     this.port = defaultPort,
     Mdns? mdns,
+    this.keepAlive = const NoKeepAlive(),
   }) : store = SyncStore(dataDir),
        _mdns = mdns ?? Mdns.platform();
 
@@ -55,6 +57,9 @@ class SyncService extends ChangeNotifier {
   final SyncHost host;
   final String deviceName;
   final int port;
+
+  /// Hält das Gerät wach, solange eine Sitzung offen ist.
+  final KeepAlive keepAlive;
 
   final Mdns _mdns;
   ServerSocket? _server;
@@ -69,6 +74,16 @@ class SyncService extends ChangeNotifier {
 
   Pairing? pairing;
   SyncSession? session;
+
+  /// Sitzung, die hier schon fertig und geschlossen ist, auf dem anderen
+  /// Gerät aber noch läuft: bleibt verbunden und beantwortet dessen
+  /// Anfragen (Manifest, Tags, Dateien), bis es ebenfalls fertig ist.
+  SyncSession? background;
+
+  /// Läuft gerade irgendein Abgleich (sichtbar oder im Hintergrund)?
+  bool get busy =>
+      (session != null && !session!.closed) ||
+      (background != null && !background!.closed);
 
   /// Id des Geräts, mit dem gerade ein Abgleich aufgebaut wird (Suche und
   /// Verbindung, bevor es eine [session] gibt).
@@ -241,6 +256,14 @@ class SyncService extends ChangeNotifier {
           .firstWhere((d) => d!.id == peer.id, orElse: () => null);
 
   Future<void> _onConnection(Socket socket) async {
+    // gleich merken: Nach dem Schließen (z. B. hat die andere Seite nur die
+    // Erreichbarkeit geprüft) wirft remoteAddress – auch im catch unten
+    final String from;
+    try {
+      from = socket.remoteAddress.address;
+    } catch (_) {
+      return;
+    }
     try {
       final ch = await SecureChannel.accept(
         socket,
@@ -255,19 +278,15 @@ class SyncService extends ChangeNotifier {
         await _runPairing(Pairing(ch, initiator: false));
       } else {
         final peer = store.peers[ch.peerId]!;
-        peer.host = socket.remoteAddress.address;
-        if (session != null && !session!.closed) {
+        peer.host = from;
+        if (busy) {
           await ch.close(); // es läuft schon eine Sitzung
           return;
         }
         _startSession(ch, peer, initiator: false);
       }
     } catch (e, st) {
-      logError(
-        'Eingehende Verbindung von ${socket.remoteAddress.address} abgelehnt',
-        e,
-        st,
-      );
+      logError('Eingehende Verbindung von $from abgelehnt', e, st);
       message = 'Verbindung abgelehnt';
       notifyListeners();
     }
@@ -442,15 +461,46 @@ class SyncService extends ChangeNotifier {
     final s = SyncSession(ch, peer, host, store, initiator: initiator);
     session = s;
     s.addListener(notifyListeners);
+    // wach halten, bis die Verbindung zu ist – auch im Hintergrund
+    unawaited(keepAlive.acquire(peer.name));
+    void onClosed() {
+      if (!s.closed) return;
+      s.removeListener(onClosed);
+      if (identical(background, s)) {
+        background = null;
+        logNetwork('Sync ${peer.name}: beide Seiten fertig');
+        notifyListeners();
+      }
+      if (!busy) unawaited(keepAlive.release());
+    }
+
+    s.addListener(onClosed);
     unawaited(s.start());
     notifyListeners();
     return s;
   }
 
+  /// Wartet das andere Gerät noch auf dieses (hier fertig, dort nicht)?
+  /// Dann trennt Schließen die Verbindung nicht.
+  static bool peerStillNeeds(SyncSession s) =>
+      s.finished && !s.peerFinished && !s.closed;
+
+  /// Sitzung aus der Anzeige nehmen. Ist sie hier fertig, das andere Gerät
+  /// aber noch nicht, läuft sie unsichtbar weiter ([background]), sonst
+  /// wird die Verbindung beendet.
   void dismissSession() {
-    session?.removeListener(notifyListeners);
-    unawaited(session?.close());
+    final s = session;
+    if (s == null) return;
+    s.removeListener(notifyListeners);
     session = null;
+    if (peerStillNeeds(s)) {
+      background = s;
+      logNetwork(
+        'Sync ${s.peer.name}: läuft im Hintergrund weiter, bis ${s.peer.name} fertig ist',
+      );
+    } else {
+      unawaited(s.close());
+    }
     notifyListeners();
   }
 
@@ -475,6 +525,7 @@ class SyncService extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(keepAlive.release());
     unawaited(stopServer());
     super.dispose();
   }

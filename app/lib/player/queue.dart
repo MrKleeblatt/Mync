@@ -35,6 +35,21 @@ class PlayQueue {
     positionMs = 0;
   }
 
+  /// Sortiert nach [compare]; der laufende Titel bleibt der laufende.
+  void sortBy(int Function(String a, String b) compare) {
+    final cur = current;
+    final entries = items.indexed.toList()
+      ..sort((a, b) {
+        final c = compare(a.$2, b.$2);
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+    final at = entries.indexWhere((e) => e.$1 == index);
+    items
+      ..clear()
+      ..addAll(entries.map((e) => e.$2));
+    if (cur != null && at >= 0) index = at;
+  }
+
   /// Fügt Titel direkt nach dem aktuellen ein.
   void playNext(List<String> paths) {
     if (items.isEmpty) {

@@ -83,6 +83,20 @@ durchreichen und wie jedes andere Programm eintragen:
 Oder über das Overlay: `nixpkgs.overlays = [ mync.overlays.default ];`, dann
 heißt das Paket `pkgs.mync`.
 
+Unter NixOS am einfachsten als Modul – es installiert mync und öffnet in der
+Firewall die Ports für den Handy-Sync (TCP 47788, UDP 47789 und 5353):
+
+```nix
+{ mync, ... }: {
+  imports = [ mync.nixosModules.default ];
+  programs.mync.enable = true;
+  # programs.mync.openFirewall = false;  # Ports selbst verwalten
+}
+```
+
+Ohne Flake-Konfiguration (klassische `configuration.nix`):
+`imports = [ (builtins.getFlake "github:MrKleeblatt/mync").nixosModules.default ];`
+
 **Updates:** mync meldet neue Versionen selbst („mync 0.7.0 ist verfügbar“)
 und zeigt den Befehl dazu (`nix profile upgrade --refresh mync`, in einer
 Flake-Konfiguration `nix flake update mync` und neu bauen). Selbst
