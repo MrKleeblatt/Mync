@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math' show min;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +13,7 @@ import '../player/queue.dart';
 import 'cover_art.dart';
 import 'fog_background.dart';
 import 'linux_desktop.dart';
+import 'app_theme.dart';
 import 'compact_window.dart';
 import 'lrc_editor.dart';
 import 'menu_sheet.dart';
@@ -58,12 +61,259 @@ class SeekButton extends StatelessWidget {
 /// Öffnet den großen Wiedergabebildschirm (von unten eingeschoben).
 void openNowPlaying(BuildContext context) => _pushNowPlaying(context);
 
+/// Höhe der Reiter unten (Handy, samt Systemleiste), gesetzt von HomeShell;
+/// 0, wenn es keine gibt (breites Fenster).
+double bottomTabsHeight = 0;
+
+/// Höhe der Wiedergabeleiste (Zeitleiste + Zeile), siehe [MiniPlayer].
+const miniBarHeight = 6.0 + 24 + 60;
+
+/// Abstand der Oberkante der Wiedergabeleiste vom unteren Rand – dort
+/// beginnt der Wiedergabebildschirm beim Aufziehen (Handy). 0 = einfach von
+/// unten einschieben (breites Fenster, keine Leiste).
+double _sheetFrom(BuildContext context) {
+  if (MediaQuery.sizeOf(context).width >= 720) return 0;
+  if (MyncScope.of(context).player.barClosed) return 0;
+  // Startseite: über den Reitern; Unterseiten (Album …): ganz unten
+  final below = (ModalRoute.of(context)?.isFirst ?? true)
+      ? bottomTabsHeight
+      : MediaQuery.viewPaddingOf(context).bottom;
+  return below + miniBarHeight;
+}
+
+/// Übergang Wiedergabeleiste ↔ Wiedergabebildschirm: Der Bildschirm wächst
+/// aus der Leiste heraus (die Reiter darunter verschwinden erst nach und
+/// nach), die Leiste blendet aus, der große Bildschirm ein, und das Cover
+/// fliegt von der Leiste an seinen Platz.
+class _SheetFrame extends StatefulWidget {
+  const _SheetFrame({
+    required this.from,
+    required this.position,
+    required this.scope,
+    required this.child,
+  });
+
+  /// siehe [_sheetFrom]
+  final double from;
+  final Animation<double> position;
+  final MyncScope scope;
+  final Widget child;
+
+  @override
+  State<_SheetFrame> createState() => _SheetFrameState();
+}
+
+class _SheetFrameState extends State<_SheetFrame> {
+  final _origin = GlobalKey();
+
+  /// Platz des großen Covers auf der Seite (von [_CoverSlot] gemeldet);
+  /// anfangs der zuletzt gemeldete, damit das Cover beim Übergang von der
+  /// Vorschau (Finger) zur echten Seite nicht kurz springt.
+  late final ValueNotifier<Rect?> _cover = ValueNotifier<Rect?>(_lastCover)
+    ..addListener(() => _lastCover = _cover.value ?? _lastCover);
+  static Rect? _lastCover;
+
+  @override
+  void dispose() {
+    _cover.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.from <= 0) {
+      return SlideTransition(
+        position: Tween(
+          begin: const Offset(0, 1),
+          end: Offset.zero,
+        ).animate(widget.position),
+        child: widget.child,
+      );
+    }
+    final page = _SheetScope(
+      origin: _origin,
+      cover: _cover,
+      position: widget.position,
+      child: KeyedSubtree(key: _origin, child: widget.child),
+    );
+    final s = widget.scope;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final h = box.maxHeight;
+        return AnimatedBuilder(
+          animation: widget.position,
+          child: page,
+          builder: (context, page) {
+            final t = widget.position.value.clamp(0.0, 1.0);
+            // Oberkante: von der Leiste bis ganz oben; Unterkante: von der
+            // Unterkante der Leiste bis zum Rand (deckt die Reiter zu)
+            final top = (h - widget.from) * (1 - t);
+            final gap = (widget.from - miniBarHeight) * (1 - t);
+            final showPage = const Interval(0.1, 0.55).transform(t);
+            final showBar = 1 - const Interval(0, 0.3).transform(t);
+            return Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: top,
+                  bottom: gap,
+                  child: ClipRect(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        const Positioned.fill(
+                          child: ColoredBox(color: amoledBar),
+                        ),
+                        // Seite in voller Größe, nur der Ausschnitt ist zu sehen
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: h,
+                          child: Opacity(opacity: showPage, child: page),
+                        ),
+                        if (showBar > 0)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: miniBarHeight,
+                            child: IgnorePointer(
+                              child: Opacity(
+                                opacity: showBar,
+                                child: MyncScope(
+                                  settings: s.settings,
+                                  library: s.library,
+                                  player: s.player,
+                                  child: MiniPlayer(onOpen: () {}),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (t < 1) _FlyingCover(t: t, target: _cover, scope: s),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Teilt der Seite mit, wo sie steckt und wie weit sie aufgezogen ist.
+class _SheetScope extends InheritedWidget {
+  const _SheetScope({
+    required this.origin,
+    required this.cover,
+    required this.position,
+    required super.child,
+  });
+  final GlobalKey origin;
+  final ValueNotifier<Rect?> cover;
+  final Animation<double> position;
+
+  static _SheetScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SheetScope>();
+
+  @override
+  bool updateShouldNotify(_SheetScope old) =>
+      origin != old.origin || cover != old.cover || position != old.position;
+}
+
+/// Platz des großen Covers: meldet seine Lage an den Übergang und bleibt
+/// unsichtbar, solange das fliegende Cover unterwegs ist.
+class _CoverSlot extends StatefulWidget {
+  const _CoverSlot({required this.child});
+  final Widget child;
+
+  @override
+  State<_CoverSlot> createState() => _CoverSlotState();
+}
+
+class _CoverSlotState extends State<_CoverSlot> {
+  @override
+  Widget build(BuildContext context) {
+    final scope = _SheetScope.maybeOf(context);
+    if (scope == null) return widget.child;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      final origin = scope.origin.currentContext?.findRenderObject();
+      if (box is! RenderBox || origin is! RenderBox) return;
+      if (!box.attached || !origin.attached || !box.hasSize) return;
+      final at = box.localToGlobal(Offset.zero, ancestor: origin);
+      scope.cover.value = at & box.size;
+    });
+    return AnimatedBuilder(
+      animation: scope.position,
+      child: widget.child,
+      builder: (context, child) => Opacity(
+        opacity: scope.position.value >= 1 || scope.cover.value == null ? 1 : 0,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Das Cover auf dem Weg zwischen Leiste und großem Bildschirm.
+class _FlyingCover extends StatelessWidget {
+  const _FlyingCover({
+    required this.t,
+    required this.target,
+    required this.scope,
+  });
+  final double t;
+  final ValueNotifier<Rect?> target;
+  final MyncScope scope;
+
+  /// Cover in der Wiedergabeleiste (vgl. MiniPlayer: 12 vom Rand, 44 groß,
+  /// mittig in der 60 hohen Zeile unter der Zeitleiste).
+  static const _start = Rect.fromLTWH(12, 6 + 24 + 8, 44, 44);
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Rect?>(
+    valueListenable: target,
+    builder: (context, end, _) {
+      final track = scope.player.currentTrack;
+      if (end == null || track == null) return const SizedBox.shrink();
+      final r = Rect.lerp(_start, end, Curves.easeInOutCubic.transform(t))!;
+      return Positioned.fromRect(
+        rect: r,
+        child: IgnorePointer(
+          // in Endgröße laden und nur skalieren (kein Neuladen je Bild)
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: MyncScope(
+              settings: scope.settings,
+              library: scope.library,
+              player: scope.player,
+              child: CoverArt(
+                track: track,
+                size: end.width,
+                radius: 0,
+                whole: scope.settings.coverFit == 'whole',
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 _NowPlayingRoute _pushNowPlaying(BuildContext context) {
   // Sonst landet der Fokus beim Schließen wieder im Suchfeld und die
   // Tastatur geht von selbst auf.
   unfocusTextInput();
   final s = MyncScope.of(context);
   final route = _NowPlayingRoute(
+    from: _sheetFrom(context),
+    scope: s,
     (_) => MyncScope(
       settings: s.settings,
       library: s.library,
@@ -87,8 +337,16 @@ void unfocusTextInput() {
 /// Route des Wiedergabebildschirms; lässt sich mit dem Finger hochziehen
 /// (aus der Wiedergabeleiste) und wieder herunterwischen.
 class _NowPlayingRoute extends PageRoute<void> {
-  _NowPlayingRoute(this.builder);
+  _NowPlayingRoute(this.builder, {this.from = 0, required this.scope});
   final WidgetBuilder builder;
+
+  /// siehe [_sheetFrom]
+  final double from;
+  final MyncScope scope;
+
+  /// Beim Übergang aus der Leiste bleibt die Seite darunter sichtbar.
+  @override
+  bool get opaque => from <= 0;
 
   @override
   Color? get barrierColor => null;
@@ -117,12 +375,12 @@ class _NowPlayingRoute extends PageRoute<void> {
   ) {
     // Beim Ziehen folgt die Seite genau dem Finger (ohne Kurve).
     final dragging = navigator?.userGestureInProgress ?? false;
-    return SlideTransition(
-      position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(
-        dragging
-            ? animation
-            : CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-      ),
+    return _SheetFrame(
+      from: from,
+      scope: scope,
+      position: dragging
+          ? animation
+          : CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
       child: child,
     );
   }
@@ -221,15 +479,15 @@ class _MiniPlayerState extends State<MiniPlayer>
   void _dragStart(DragStartDetails _) {
     if (context.player.currentTrack == null || _entry != null) return;
     unfocusTextInput();
-    _height = MediaQuery.sizeOf(context).height;
+    final from = _sheetFrom(context);
+    _height = MediaQuery.sizeOf(context).height - from;
     _peek.value = 0;
     final s = MyncScope.of(context);
     final entry = OverlayEntry(
-      builder: (_) => SlideTransition(
-        position: Tween(
-          begin: const Offset(0, 1),
-          end: Offset.zero,
-        ).animate(_peek),
+      builder: (_) => _SheetFrame(
+        from: from,
+        scope: s,
+        position: _peek,
         child: IgnorePointer(
           child: MyncScope(
             settings: s.settings,
@@ -365,11 +623,20 @@ class _MiniPlayerState extends State<MiniPlayer>
               icon: const Icon(Icons.skip_previous),
             ),
             if (wide) const SeekButton(forward: false),
-            IconButton.filled(
-              tooltip: 'Play/Pause${keyHintFor('play_pause')}',
-              onPressed: player.queue.isEmpty ? null : player.playPause,
-              icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
-            ),
+            // Android: schlichtes Symbol wie bei nativen Playern
+            if (Platform.isLinux)
+              IconButton.filled(
+                tooltip: 'Play/Pause${keyHintFor('play_pause')}',
+                onPressed: player.queue.isEmpty ? null : player.playPause,
+                icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
+              )
+            else
+              IconButton(
+                iconSize: 36,
+                tooltip: 'Play/Pause${keyHintFor('play_pause')}',
+                onPressed: player.queue.isEmpty ? null : player.playPause,
+                icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
+              ),
             if (wide) const SeekButton(forward: true),
             IconButton(
               tooltip: 'Nächster${keyHintFor('next_track')}',
@@ -446,7 +713,7 @@ class _MiniPlayerState extends State<MiniPlayer>
           // Linux: getönt wie die Seitenleiste, mit feiner Kante oben
           color: Platform.isLinux
               ? Colors.black.withValues(alpha: 0.22)
-              : theme.colorScheme.surfaceContainer,
+              : amoledBar,
           shape: Platform.isLinux
               ? Border(top: BorderSide(color: theme.dividerColor))
               : null,
@@ -762,7 +1029,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
       if (route is! _NowPlayingRoute || !route.isCurrent) return;
       _drag = _SheetDrag(
         route,
-        MediaQuery.sizeOf(context).height,
+        MediaQuery.sizeOf(context).height - route.from,
         opening: false,
       );
     }
@@ -798,10 +1065,12 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         final book = player.book;
         final size = MediaQuery.sizeOf(context);
         final wide = size.width >= 900;
-        final coverSize = (wide ? size.height * 0.5 : size.width * 0.75).clamp(
-          160.0,
-          460.0,
-        );
+        // Handy: so groß, dass alles ohne Scrollen passt
+        final coverSize =
+            (wide
+                    ? size.height * 0.5
+                    : min(size.width * 0.75, size.height - 500))
+                .clamp(160.0, 460.0);
         final controls = Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -906,13 +1175,27 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                     ),
                     const SeekButton(forward: false, size: 30),
                     const SizedBox(width: 4),
-                    IconButton.filled(
-                      iconSize: 48,
-                      onPressed: player.queue.isEmpty ? null : player.playPause,
-                      icon: Icon(
-                        player.playing ? Icons.pause : Icons.play_arrow,
+                    if (Platform.isLinux)
+                      IconButton.filled(
+                        iconSize: 48,
+                        onPressed: player.queue.isEmpty
+                            ? null
+                            : player.playPause,
+                        icon: Icon(
+                          player.playing ? Icons.pause : Icons.play_arrow,
+                        ),
+                      )
+                    else
+                      // Android: großes schlichtes Symbol (wie Musicolet)
+                      IconButton(
+                        iconSize: 64,
+                        onPressed: player.queue.isEmpty
+                            ? null
+                            : player.playPause,
+                        icon: Icon(
+                          player.playing ? Icons.pause : Icons.play_arrow,
+                        ),
                       ),
-                    ),
                     const SizedBox(width: 4),
                     const SeekButton(forward: true, size: 30),
                     IconButton(
@@ -982,25 +1265,51 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               SizedBox(width: 360, child: _VolumeSlider(player: player)),
           ],
         );
-        final art = switch (_panel) {
-          _Panel.lyrics when t != null => SizedBox(
-            width: coverSize * 1.2,
-            height: coverSize,
-            child: LyricsView(track: t, controller: player),
+        final panel = switch (_panel) {
+          // Antippen einer freien Stelle zeigt wieder das Bild (die Zeilen
+          // selbst springen an ihre Stelle im Lied)
+          _Panel.lyrics when t != null => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _panel = _Panel.cover),
+            child: SizedBox(
+              key: const ValueKey('lyrics'),
+              width: min(coverSize * 1.2, size.width - 48),
+              height: coverSize,
+              child: LyricsView(track: t, controller: player),
+            ),
           ),
           // Antippen des Bildes zeigt den Liedtext
           _ => GestureDetector(
             onTap: t == null
                 ? null
                 : () => setState(() => _panel = _Panel.lyrics),
-            child: CoverArt(
-              track: t,
-              size: coverSize,
-              radius: 16,
-              whole: context.settings.coverFit == 'whole',
+            child: _CoverSlot(
+              child: CoverArt(
+                track: t,
+                size: coverSize,
+                radius: Platform.isLinux ? 16 : 0,
+                whole: context.settings.coverFit == 'whole',
+              ),
             ),
           ),
         };
+        // seitlich wischen wechselt ebenfalls zwischen Bild und Liedtext
+        final art = GestureDetector(
+          onHorizontalDragEnd: t == null
+              ? null
+              : (e) {
+                  if ((e.primaryVelocity ?? 0).abs() < 200) return;
+                  setState(
+                    () => _panel = _panel == _Panel.cover
+                        ? _Panel.lyrics
+                        : _Panel.cover,
+                  );
+                },
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: KeyedSubtree(key: ValueKey(_panel), child: panel),
+          ),
+        );
         // Linux: ruhiger Nebel hinter dem Wiedergabebildschirm
         return FogBackground(
           strength: 1.3,
@@ -1023,40 +1332,49 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                   onVerticalDragEnd: (e) =>
                       _dragEnd(e.velocity.pixelsPerSecond.dy),
                   onVerticalDragCancel: () => _dragEnd(-1000),
-                  child: Scaffold(
-                    appBar: AppBar(
-                      leading: IconButton(
-                        tooltip: 'Schließen${keyHintFor('escape')}',
-                        icon: const Icon(Icons.expand_more),
-                        onPressed: () => Navigator.pop(context),
+                  child: _withBackdrop(
+                    t,
+                    Scaffold(
+                      backgroundColor: Platform.isLinux
+                          ? null
+                          : Colors.transparent,
+                      appBar: AppBar(
+                        backgroundColor: Platform.isLinux
+                            ? null
+                            : Colors.transparent,
+                        leading: IconButton(
+                          tooltip: 'Schließen${keyHintFor('escape')}',
+                          icon: const Icon(Icons.expand_more),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        title: Text(
+                          player.queue.name,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        centerTitle: true,
                       ),
-                      title: Text(
-                        player.queue.name,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      centerTitle: true,
-                    ),
-                    body: Center(
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: _onScroll,
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(24),
-                          child: wide
-                              ? Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    art,
-                                    const SizedBox(width: 48),
-                                    SizedBox(width: 460, child: controls),
-                                  ],
-                                )
-                              : Column(
-                                  children: [
-                                    art,
-                                    const SizedBox(height: 24),
-                                    controls,
-                                  ],
-                                ),
+                      body: Center(
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: _onScroll,
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(24),
+                            child: wide
+                                ? Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      art,
+                                      const SizedBox(width: 48),
+                                      SizedBox(width: 460, child: controls),
+                                    ],
+                                  )
+                                : Column(
+                                    children: [
+                                      art,
+                                      const SizedBox(height: 24),
+                                      controls,
+                                    ],
+                                  ),
+                          ),
                         ),
                       ),
                     ),
@@ -1072,6 +1390,96 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
 }
 
 enum _Panel { cover, lyrics }
+
+/// Android: das Cover stark verwischt und abgedunkelt hinter dem
+/// Wiedergabebildschirm (wie Musicolet) – unter Linux bleibt der Nebel.
+Widget _withBackdrop(Track? t, Widget child) {
+  if (Platform.isLinux) return child;
+  return Stack(
+    fit: StackFit.expand,
+    children: [
+      _CoverBackdrop(track: t),
+      child,
+    ],
+  );
+}
+
+class _CoverBackdrop extends StatefulWidget {
+  const _CoverBackdrop({required this.track});
+  final Track? track;
+
+  @override
+  State<_CoverBackdrop> createState() => _CoverBackdropState();
+}
+
+class _CoverBackdropState extends State<_CoverBackdrop> {
+  Future<String?>? _future;
+  String? _forPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.track;
+    if (_future == null || t?.path != _forPath) {
+      _forPath = t?.path;
+      _future = t == null ? Future.value(null) : cachedCoverFor(context, t);
+    }
+    return FutureBuilder<String?>(
+      future: _future,
+      // schon bekannt: sofort zeigen (sonst kurz schwarz beim Loslassen)
+      initialData: coverCache[t?.path],
+      builder: (context, snap) {
+        final path = snap.data;
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 400),
+          child: KeyedSubtree(
+            key: ValueKey(path),
+            child: path == null
+                ? const ColoredBox(color: Colors.black)
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const ColoredBox(color: Colors.black),
+                      // abschneiden: die Unschärfe reicht sonst über den
+                      // Rand hinaus (heller Streifen beim Aufziehen)
+                      ClipRect(
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 40,
+                            sigmaY: 40,
+                            tileMode: TileMode.mirror,
+                          ),
+                          // klein laden: wird ohnehin verwischt
+                          child: Image.file(
+                            File(path),
+                            fit: BoxFit.cover,
+                            cacheWidth: 96,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                      // abdunkeln, damit weiße Schrift und Knöpfe lesbar bleiben
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x99000000),
+                              Color(0x8C000000),
+                              Color(0xB3000000),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 /// Kapitel-Menü: oben das laufende Kapitel mit eigener Zeitleiste (spulen
 /// innerhalb des Kapitels, auch bei stundenlangen Aufnahmen fein genug),

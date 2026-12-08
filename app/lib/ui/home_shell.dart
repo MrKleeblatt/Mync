@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../keys/key_config.dart';
+import 'app_theme.dart';
 import 'fog_background.dart';
 import 'global_shortcuts.dart';
 import 'pane.dart';
@@ -19,26 +20,18 @@ import 'scope.dart';
 import 'settings_page.dart';
 
 class _Dest {
-  const _Dest(this.label, this.icon, this.selected, [this.short]);
+  const _Dest(this.label, this.icon, this.selected);
   final String label;
-
-  /// Kurze Beschriftung für die untere Leiste auf schmalen Bildschirmen.
-  final String? short;
   final IconData icon;
   final IconData selected;
 }
 
 const _dests = [
   _Dest('Ordner', Icons.folder_outlined, Icons.folder),
-  _Dest(
-    'Warteschlangen',
-    Icons.queue_music_outlined,
-    Icons.queue_music,
-    'Queues',
-  ),
+  _Dest('Warteschlangen', Icons.queue_music_outlined, Icons.queue_music),
   _Dest('Statistik', Icons.insights_outlined, Icons.insights),
   _Dest('Sync', Icons.sync_alt_outlined, Icons.sync_alt),
-  _Dest('Einstellungen', Icons.settings_outlined, Icons.settings, 'Optionen'),
+  _Dest('Einstellungen', Icons.settings_outlined, Icons.settings),
 ];
 
 /// Grundgerüst: Navigation links (Desktop) bzw. unten (Handy), Wiedergabe-
@@ -195,6 +188,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final wide = width >= 720;
     final sidePanel = width >= 1200 && _index == 0;
     final mini = MiniPlayer(onOpen: _openNowPlaying);
+    // Wiedergabebildschirm geht über den Reitern auf
+    bottomTabsHeight = wide
+        ? 0
+        : _BottomTabs.height + MediaQuery.viewPaddingOf(context).bottom;
 
     if (!wide) {
       // z. B. Fenster schmaler gezogen: Seite zum gewählten Reiter
@@ -340,23 +337,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            bottomNavigationBar: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                mini,
-                NavigationBar(
-                  selectedIndex: _index,
-                  onDestinationSelected: _go,
-                  destinations: [
-                    for (final d in _dests)
-                      NavigationDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.selected),
-                        label: d.short ?? d.label,
-                      ),
+            bottomNavigationBar: ColoredBox(
+              color: amoledBar,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    mini,
+                    _BottomTabs(selected: _index, onSelect: _go),
                   ],
                 ),
-              ],
+              ),
             ),
           );
 
@@ -603,6 +595,81 @@ class _SidebarItemState extends State<_SidebarItem> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Reiter unten (Handy) wie bei nativen Playern: nur Symbole, darüber ein
+/// schmaler Strich in Akzentfarbe, der zum gewählten Reiter gleitet – keine
+/// Material-3-Pille, keine Beschriftung (lang drücken zeigt den Namen).
+class _BottomTabs extends StatelessWidget {
+  const _BottomTabs({required this.selected, required this.onSelect});
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  static const height = 52.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = box.maxWidth / _dests.length;
+        return SizedBox(
+          height: height,
+          child: Stack(
+            children: [
+              // durchgehende feine Linie, darauf der Strich der Auswahl
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Container(height: 1, color: c.outlineVariant),
+              ),
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                top: 0,
+                left: selected * w + w * 0.2,
+                width: w * 0.6,
+                height: 3,
+                child: ColoredBox(color: c.primary),
+              ),
+              Row(
+                children: [
+                  for (final (i, d) in _dests.indexed)
+                    Expanded(
+                      child: Tooltip(
+                        message: d.label,
+                        child: Semantics(
+                          selected: i == selected,
+                          button: true,
+                          label: d.label,
+                          excludeSemantics: true,
+                          child: InkResponse(
+                            onTap: () => onSelect(i),
+                            radius: 32,
+                            child: SizedBox.expand(
+                              child: Icon(
+                                i == selected ? d.selected : d.icon,
+                                size: 26,
+                                color: i == selected
+                                    ? c.onSurface
+                                    : c.onSurfaceVariant.withValues(
+                                        alpha: 0.75,
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

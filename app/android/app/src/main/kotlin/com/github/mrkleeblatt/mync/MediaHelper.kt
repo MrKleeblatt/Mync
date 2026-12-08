@@ -3,8 +3,10 @@ package com.github.mrkleeblatt.mync
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -15,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -24,6 +27,8 @@ import io.flutter.plugin.common.MethodChannel
  *  - Audiofokus: beim Abspielen anfordern, damit Android mync als die
  *    spielende Medien-App erkennt (Medienausgabe, Medientasten) und andere
  *    Apps verstummen; Verlust (Anruf, andere App) wird an Dart gemeldet.
+ *  - Kopfhörer abgezogen / Bluetooth getrennt (AUDIO_BECOMING_NOISY):
+ *    an Dart melden, damit die Musik nicht über den Lautsprecher weiterläuft.
  *  - kurze Hinweise als Toast (auch, wenn mync im Hintergrund läuft).
  */
 class MediaHelper(context: Context, private val channel: MethodChannel) :
@@ -44,6 +49,23 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
         }
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
         main.post { channel.invokeMethod("focus", what) }
+    }
+
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            channel.invokeMethod("noisy", null)
+        }
+    }
+
+    init {
+        // Systembroadcast: kommt auch an einen nicht exportierten Empfänger
+        ContextCompat.registerReceiver(
+            app,
+            noisy,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {

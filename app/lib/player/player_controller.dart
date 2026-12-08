@@ -1097,6 +1097,17 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Ausgabe weg (Kopfhörer abgezogen): anhalten und auch nach einer
+  /// Pause wegen Lautstärke 0 nicht beim Aufdrehen weiterspielen – sonst
+  /// käme die Musik aus dem Lautsprecher. Gibt zurück, ob angehalten wurde.
+  Future<bool> onOutputLost() async {
+    _pausedByVolume = false;
+    if (!playing) return false;
+    await playPause();
+    _debug('Kopfhörer getrennt: pausiert');
+    return true;
+  }
+
   Future<void> setVolume(double v) async {
     await player.setVolume(v);
     await settings.setVolume(v);

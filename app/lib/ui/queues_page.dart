@@ -419,8 +419,11 @@ class _QueueTile extends StatelessWidget {
     final current = index == player.queue.index;
     final accent = current ? c.primary : null;
     Widget cover = t == null
-        ? const SizedBox.square(dimension: 52, child: Icon(Icons.help_outline))
-        : CoverArt(track: t, size: 52);
+        ? SizedBox.square(
+            dimension: Platform.isLinux ? 52 : 46,
+            child: const Icon(Icons.help_outline),
+          )
+        : CoverArt(track: t, size: Platform.isLinux ? 52 : 46);
     if (editing) {
       cover = Stack(
         alignment: Alignment.center,
@@ -432,13 +435,16 @@ class _QueueTile extends StatelessWidget {
     }
     final linux = Platform.isLinux;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 8, vertical: linux ? 3 : 2),
+      padding: EdgeInsets.symmetric(
+        horizontal: linux ? 8 : 6,
+        vertical: linux ? 3 : 1,
+      ),
       child: Material(
         color: checked
             ? c.primaryContainer.withValues(alpha: 0.35)
             : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(linux ? 4 : 12),
+          borderRadius: BorderRadius.circular(linux ? 4 : 6),
           side: current
               ? BorderSide(color: c.primary, width: 1.5)
               : BorderSide.none,
@@ -448,7 +454,7 @@ class _QueueTile extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: Padding(
-            padding: EdgeInsets.fromLTRB(4, linux ? 8 : 6, 0, linux ? 8 : 6),
+            padding: EdgeInsets.fromLTRB(4, linux ? 8 : 4, 0, linux ? 8 : 4),
             child: Row(
               children: [
                 if (editing)
@@ -471,18 +477,24 @@ class _QueueTile extends StatelessWidget {
                         t?.title ?? path.split('/').last,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: accent,
-                          fontWeight: current ? FontWeight.w600 : null,
-                        ),
+                        style:
+                            (linux
+                                    ? theme.textTheme.titleMedium
+                                    : theme.textTheme.bodyLarge)
+                                ?.copyWith(
+                                  color: accent,
+                                  fontWeight: current ? FontWeight.w600 : null,
+                                ),
                       ),
                       Text(
                         t?.artist ?? 'Datei fehlt',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: accent ?? c.onSurfaceVariant,
-                        ),
+                        style:
+                            (linux
+                                    ? theme.textTheme.bodyMedium
+                                    : theme.textTheme.bodySmall)
+                                ?.copyWith(color: accent ?? c.onSurfaceVariant),
                       ),
                       Row(
                         children: [

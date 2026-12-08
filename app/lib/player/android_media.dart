@@ -215,6 +215,7 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   }
 
   Future<dynamic> _onMedia(MethodCall call) async {
+    if (call.method == 'noisy') return _onNoisy();
     if (call.method != 'focus') return;
     final what = call.arguments as String;
     logInfo('Audiofokus: $what');
@@ -233,6 +234,16 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
         }
       // 'duck': Android senkt die Lautstärke selbst ab
     }
+  }
+
+  /// Kopfhörer abgezogen bzw. Bluetooth getrennt: anhalten, damit es nicht
+  /// über den Lautsprecher weiterspielt – und danach nicht von selbst
+  /// weiter (weder nach einem Anruf noch beim Aufdrehen der Lautstärke).
+  Future<void> _onNoisy() async {
+    logInfo('Audioausgabe getrennt (Kopfhörer)');
+    _pausedByFocus = false;
+    if (!await player.onOutputLost()) return;
+    unawaited(_toast('Pause, weil die Kopfhörer getrennt wurden'));
   }
 
   // ─── Medienbrowser (Karte „Wiedergabe fortsetzen“) ────────────────────
