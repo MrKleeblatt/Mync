@@ -1859,7 +1859,14 @@ class _LyricsViewState extends State<LyricsView> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 8),
-                const Text('Keine Lyrics'),
+                const Text('Kein Liedtext'),
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                  // der Editor sucht gleich im Netz
+                  onPressed: () => showLrcEditor(context, widget.track),
+                  icon: const Icon(Icons.travel_explore),
+                  label: const Text('Im Internet suchen'),
+                ),
               ],
             ),
           );

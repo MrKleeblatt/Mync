@@ -73,7 +73,8 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 | Cover ändern/entfernen | ✅ | JPEG/PNG, alle Formate |
 | Eingebettete Lyrics anzeigen und bearbeiten | ✅ | Bild antippen zeigt sie, Zurück wieder das Bild |
 | Synchronisierte Lyrics (`.lrc` daneben oder eingebettet) | ✅ | mitlaufend, Zeile antippen springt dorthin |
-| LRC-Editor | ✅ | beim Hören je Zeile Eingabetaste drücken; speichern als `.lrc` oder in die Tags |
+| LRC-Editor | ✅ | beim Hören je Zeile Eingabetaste drücken; „Pause“ (P) setzt Platzhalter fürs Vorspiel und Zwischenspiele; gespeichert wird immer in den Tags (`.lrc` nur bei Formaten ohne Tags) |
+| Liedtext aus dem Internet | ✅ | LRCLIB (lrclib.net), ohne Anmeldung; Editor sucht von selbst, wenn noch kein Text da ist; synchron übernehmen oder nur den Text; gesendet werden nur Titel, Interpret, Album und Länge |
 | Umbenennen nach Tag-Muster | ✅ | z. B. `/{albumartist}/{album}/{track} {title}`, mit Vorschau; Lyrics/Kapiteldateien wandern mit |
 
 ## Klang, Steuerung, System
@@ -230,8 +231,8 @@ und Warteschlangen-Bereich merken sich ihre Zeile, der aktive Bereich hat
 einen Rahmen in Akzentfarbe. Öffnet sich per Tastatur ein Menü, ist der
 erste Eintrag schon gewählt; Wiedergabetasten wirken dort nicht.
 
-Im LRC-Editor gelten eigene Tasten: Eingabe / Rücktaste / ↑↓ / −+ – Zeit
-setzen / zurück / Zeile wählen / 0,1 s verschieben.
+Im LRC-Editor gelten eigene Tasten: Eingabe / P / Rücktaste / ↑↓ / −+ – Zeit
+setzen / Pause einfügen / zurück / Zeile wählen / 0,1 s verschieben.
 
 ## Wie getestet
 - Zig-Kern: `zig build test` (Hashes, Tag-Lesen/-Schreiben für alle Testdateien,
