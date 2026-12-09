@@ -11,13 +11,18 @@ class CoverArt extends StatefulWidget {
     super.key,
     required this.track,
     this.size = 48,
-    this.radius = 6,
+    this.radius,
     this.whole = false,
   });
 
   final Track? track;
   final double size;
-  final double radius;
+
+  /// Eckenrundung; ohne Angabe unter Android fast eckig (wie native
+  /// Player), sonst leicht gerundet.
+  final double? radius;
+
+  double get _radius => radius ?? (Platform.isAndroid ? 2 : 6);
 
   /// Ganzes Bild zeigen (nicht quadratische Bilder mit Rand) statt das
   /// Quadrat auszufüllen.
@@ -26,6 +31,18 @@ class CoverArt extends StatefulWidget {
   @override
   State<CoverArt> createState() => _CoverArtState();
 }
+
+/// Zuletzt gefundene Cover (Titelpfad → Bilddatei): So steht das Bild
+/// schon im ersten Bild da, wenn derselbe Titel neu gezeigt wird (z. B.
+/// Wiedergabebildschirm nach dem Aufziehen), statt kurz den Platzhalter.
+final coverCache = <String, String?>{};
+
+Future<String?> cachedCoverFor(BuildContext context, Track t) =>
+    context.library.coverFor(t).then((p) {
+      if (coverCache.length > 400) coverCache.clear();
+      coverCache[t.path] = p;
+      return p;
+    });
 
 class _CoverArtState extends State<CoverArt> {
   Future<String?>? _future;
@@ -38,7 +55,7 @@ class _CoverArtState extends State<CoverArt> {
     if (t?.path == _forPath && _future != null && version == _version) return;
     _forPath = t?.path;
     _version = version;
-    _future = t == null ? Future.value(null) : context.library.coverFor(t);
+    _future = t == null ? Future.value(null) : cachedCoverFor(context, t);
   }
 
   @override
@@ -50,7 +67,7 @@ class _CoverArtState extends State<CoverArt> {
       height: widget.size,
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(widget.radius),
+        borderRadius: BorderRadius.circular(widget._radius),
       ),
       child: Icon(
         Icons.music_note,
@@ -60,6 +77,7 @@ class _CoverArtState extends State<CoverArt> {
     );
     return FutureBuilder<String?>(
       future: _future,
+      initialData: coverCache[widget.track?.path],
       builder: (context, snap) {
         final path = snap.data;
         if (path == null) return placeholder;
@@ -72,7 +90,7 @@ class _CoverArtState extends State<CoverArt> {
             dimension: widget.size,
             child: Center(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(widget.radius),
+                borderRadius: BorderRadius.circular(widget._radius),
                 child: Image.file(
                   File(path),
                   fit: BoxFit.contain,
@@ -85,7 +103,7 @@ class _CoverArtState extends State<CoverArt> {
           );
         }
         return ClipRRect(
-          borderRadius: BorderRadius.circular(widget.radius),
+          borderRadius: BorderRadius.circular(widget._radius),
           child: Image.file(
             File(path),
             width: widget.size,

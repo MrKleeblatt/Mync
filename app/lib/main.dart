@@ -144,7 +144,7 @@ class MyncApp extends StatelessWidget {
         // ein einziges Design: „Graphit“ – unter Linux an den Desktop angepasst
         theme: Platform.isLinux
             ? LinuxDesktop.current.theme()
-            : graphiteTheme(),
+            : graphiteTheme(amoled: true),
         themeMode: ThemeMode.dark,
         builder: (context, child) => GlobalShortcuts(
           player: player,

@@ -51,6 +51,11 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
         ),
       );
       slow.cancel();
+      // audio_service fängt Fehler beim Anzeigen der Benachrichtigung bzw.
+      // beim Wechsel in den Vordergrund ab und meldet sie nur hier
+      AudioService.asyncError.listen(
+        (e) => logError('Mediensitzung (audio_service): $e'),
+      );
       h._attach();
       logInfo('Mediensitzung bereit');
       return h;
@@ -106,6 +111,7 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   void _publishState() {
     if (player.playing != _lastPlaying) {
       logInfo('Mediensitzung: ${player.playing ? 'spielt' : 'pausiert'}');
+      unawaited(_keepAwake(player.playing));
       if (player.playing) {
         _pausedByFocus = false;
         unawaited(_requestFocus());
@@ -145,6 +151,15 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
 
   // ─── Diagnose, Akku ───────────────────────────────────────────────────
 
+  /// CPU wach halten, solange gespielt wird (MediaHelper.kt).
+  Future<void> _keepAwake(bool on) async {
+    try {
+      await _media.invokeMethod('keepAwake', on);
+    } catch (e, st) {
+      logError('Wake-Lock ${on ? 'holen' : 'freigeben'} fehlgeschlagen', e, st);
+    }
+  }
+
   String? _lastDiagnosis;
 
   /// Schreibt ins Logbuch, ob Android die Wiedergabe als solche führt
@@ -173,7 +188,12 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
       if (problems.isEmpty) {
         logInfo(text);
       } else {
-        logWarning('$text – Rohdaten: $d');
+        final raw = Map.of(d)..remove('logcat');
+        logWarning('$text – Rohdaten: $raw');
+        final lc = d['logcat'] as String?;
+        if (lc != null && lc.trim().isNotEmpty) {
+          logWarning('Android-Protokoll (Auszug):\n$lc');
+        }
       }
     } catch (e, st) {
       logError('Mediensitzung prüfen fehlgeschlagen', e, st);
@@ -215,6 +235,7 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   }
 
   Future<dynamic> _onMedia(MethodCall call) async {
+    if (call.method == 'noisy') return _onNoisy();
     if (call.method != 'focus') return;
     final what = call.arguments as String;
     logInfo('Audiofokus: $what');
@@ -233,6 +254,16 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
         }
       // 'duck': Android senkt die Lautstärke selbst ab
     }
+  }
+
+  /// Kopfhörer abgezogen bzw. Bluetooth getrennt: anhalten, damit es nicht
+  /// über den Lautsprecher weiterspielt – und danach nicht von selbst
+  /// weiter (weder nach einem Anruf noch beim Aufdrehen der Lautstärke).
+  Future<void> _onNoisy() async {
+    logInfo('Audioausgabe getrennt (Kopfhörer)');
+    _pausedByFocus = false;
+    if (!await player.onOutputLost()) return;
+    unawaited(_toast('Pause, weil die Kopfhörer getrennt wurden'));
   }
 
   // ─── Medienbrowser (Karte „Wiedergabe fortsetzen“) ────────────────────

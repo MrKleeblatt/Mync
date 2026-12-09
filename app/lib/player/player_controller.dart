@@ -274,6 +274,11 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
       }),
       player.stream.position.listen((p) {
+        final prev = _prevPos;
+        final (prevTrack, prevLen) = _prevOf;
+        _prevPos = p;
+        _prevOf = (queue.current, duration);
+        if (_restartedEarly(prev, p, prevTrack, prevLen)) return;
         position = p;
         _trackSession();
         if (_loaded && !_opening) {
@@ -489,10 +494,97 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Titel und Stelle des letzten vorzeitigen Endes.
+  (String, Duration)? _lastEarlyEnd;
+
+  /// Hat mpv den Titel „beendet“, obwohl noch viel übrig war (Datei nicht
+  /// mehr lesbar, Ausgabe unterbrochen, Prozess eingefroren)? Ohne
+  /// Wiederholung meldet mpv dann das Ende der Warteschlange.
+  bool _endedEarly(String? cur) {
+    final pos = position;
+    if (cur == null || !_farFromEnd(pos)) return false;
+    _recoverEarly(cur, pos, reopen: true);
+    return true;
+  }
+
+  /// Mit Wiederholung springt mpv bei einem vorzeitigen Ende stattdessen
+  /// an den Anfang desselben Titels: Position fällt von mitten im Titel
+  /// auf ~0, ohne dass jemand gesprungen ist.
+  bool _restartedEarly(
+    Duration prev,
+    Duration p,
+    String? prevTrack,
+    Duration prevLen,
+  ) {
+    final cur = queue.current;
+    if (cur == null || !_loaded || _opening || _switching || _fading) {
+      return false;
+    }
+    final now = DateTime.now();
+    if (cur != prevTrack ||
+        p > const Duration(seconds: 3) ||
+        prev < const Duration(seconds: 30) ||
+        !_farFromEnd(prev, prevLen) ||
+        now.difference(_seekedAt) < const Duration(seconds: 3) ||
+        now.difference(_switchedAt) < const Duration(seconds: 3)) {
+      return false;
+    }
+    _prevPos = prev;
+    _recoverEarly(cur, prev, reopen: false);
+    return true;
+  }
+
+  bool _farFromEnd(Duration pos, [Duration? len]) {
+    final l = len ?? duration;
+    return l > Duration.zero && l - pos > const Duration(seconds: 30);
+  }
+
+  /// An der Stelle [pos] weiterspielen – höchstens einmal je Stelle, sonst
+  /// dort angehalten lassen (z. B. Datei wirklich kürzer als angegeben).
+  void _recoverEarly(String cur, Duration pos, {required bool reopen}) {
+    logWarning(
+      'Wiedergabe vorzeitig beendet bei ${_fmt(pos)} von ${_fmt(duration)}: '
+      '$cur – weiter an dieser Stelle',
+    );
+    final again =
+        _lastEarlyEnd != null &&
+        _lastEarlyEnd!.$1 == cur &&
+        (_lastEarlyEnd!.$2 - pos).abs() < const Duration(seconds: 10);
+    _lastEarlyEnd = (cur, pos);
+    _seekedAt = DateTime.now();
+    position = pos;
+    queue.positionMs = pos.inMilliseconds;
+    if (isLong(cur)) resume[cur] = pos.inMilliseconds;
+    _save();
+    if (again) logWarning('Erneut an derselben Stelle beendet – angehalten');
+    if (reopen) {
+      _loaded = false;
+      if (again) {
+        playing = false;
+        notifyListeners();
+      } else {
+        unawaited(_openQueue(play: true));
+      }
+    } else {
+      () async {
+        if (again) await player.pause();
+        await player.seek(pos);
+      }();
+      notifyListeners();
+    }
+  }
+
+  static String _fmt(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
+  }
+
   void _onCompleted(bool done) {
     if (!done || !_loaded) return;
     final q = queue;
     if (q.repeat == QueueRepeat.off && q.index >= q.items.length - 1) {
+      if (_endedEarly(q.current)) return;
       _endSession(byUser: false, completed: true);
       final cur = q.current;
       if (cur != null) {
@@ -572,7 +664,18 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// Markiert den nächsten Titelwechsel als Nutzeraktion.
-  void _markUserSkip() => _userSkip = true;
+  void _markUserSkip() {
+    _userSkip = true;
+    _seekedAt = DateTime.now();
+  }
+
+  /// Zuletzt von Hand oder intern gesprungen (Spulen, Kapitel, Wechsel).
+  DateTime _seekedAt = DateTime(0);
+
+  /// Vorige Position mit Titel und Länge (erkennt einen ungewollten
+  /// Neustart desselben Titels).
+  Duration _prevPos = Duration.zero;
+  (String?, Duration) _prevOf = (null, Duration.zero);
 
   /// Nach dem Wiederherstellen eines Backups: nichts mehr speichern, damit
   /// die wiederhergestellten Dateien beim Beenden nicht überschrieben werden.
@@ -748,6 +851,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration d) async {
+    _seekedAt = DateTime.now();
     _cancelCrossfade();
     if (!_loaded) {
       queue.positionMs = d.inMilliseconds;
@@ -1095,6 +1199,17 @@ class PlayerController extends ChangeNotifier {
       _debug('Systemlautstärke $level: weiter');
     }
     notifyListeners();
+  }
+
+  /// Ausgabe weg (Kopfhörer abgezogen): anhalten und auch nach einer
+  /// Pause wegen Lautstärke 0 nicht beim Aufdrehen weiterspielen – sonst
+  /// käme die Musik aus dem Lautsprecher. Gibt zurück, ob angehalten wurde.
+  Future<bool> onOutputLost() async {
+    _pausedByVolume = false;
+    if (!playing) return false;
+    await playPause();
+    _debug('Kopfhörer getrennt: pausiert');
+    return true;
   }
 
   Future<void> setVolume(double v) async {
