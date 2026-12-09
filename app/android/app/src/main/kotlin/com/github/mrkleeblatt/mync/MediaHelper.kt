@@ -39,6 +39,24 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
     private var request: AudioFocusRequest? = null
     private var hasFocus = false
 
+    /**
+     * Wake-Lock während der Wiedergabe (wie Musikplayer mit ExoPlayer):
+     * Ohne ihn darf Android bei ausgeschaltetem Bildschirm die CPU schlafen
+     * legen – mpv bekommt dann keine Daten mehr nach, die Wiedergabe bricht ab.
+     */
+    private val wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mync:wiedergabe")
+        .apply { setReferenceCounted(false) }
+
+    @SuppressLint("WakelockTimeout")
+    private fun keepAwake(on: Boolean) {
+        if (on) {
+            if (!wake.isHeld) wake.acquire()
+        } else if (wake.isHeld) {
+            wake.release()
+        }
+    }
+
     private val listener = AudioManager.OnAudioFocusChangeListener { change ->
         val what = when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> "gain"
@@ -73,6 +91,10 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
             "requestFocus" -> result.success(requestFocus())
             "abandonFocus" -> {
                 abandonFocus()
+                result.success(null)
+            }
+            "keepAwake" -> {
+                keepAwake(call.arguments as Boolean)
                 result.success(null)
             }
             "diagnose" -> result.success(diagnose())
@@ -154,7 +176,30 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
             "backgroundRestricted" to if (Build.VERSION.SDK_INT >= 28) {
                 am.isBackgroundRestricted
             } else false,
+            "logcat" to if (service?.foreground == true && media > 0) null else logcat(),
         )
+    }
+
+    /**
+     * Auszug aus dem Android-Protokoll dieses Prozesses (eine App darf ihr
+     * eigenes lesen): Zeilen zu Wiedergabedienst, Vordergrund und Fehlern –
+     * dort steht, warum die Benachrichtigung nicht erscheint.
+     */
+    private fun logcat(): String = try {
+        val p = ProcessBuilder(
+            "logcat", "-d", "-t", "2000", "-v", "time",
+            "--pid=${android.os.Process.myPid()}",
+        ).redirectErrorStream(true).start()
+        val keys = listOf(
+            "AudioService", "audioservice", "ForegroundService", "startForeground",
+            "Notification", "MediaSession", "Exception", "\tat ", "Caused by",
+        )
+        val lines = p.inputStream.bufferedReader().readLines()
+            .filter { l -> keys.any { l.contains(it, ignoreCase = true) } }
+        p.destroy()
+        lines.takeLast(40).joinToString("\n")
+    } catch (e: Exception) {
+        "logcat nicht lesbar: $e"
     }
 
     /** Fragt, ob mync von der Akku-Optimierung ausgenommen werden darf. */
