@@ -20,6 +20,7 @@ import 'ui/compact_window.dart';
 import 'ui/linux_desktop.dart';
 import 'ui/linux_popover.dart';
 import 'ui/pane.dart';
+import 'ui/tray.dart';
 import 'ui/scope.dart';
 import 'sync/discovery.dart';
 import 'sync/keep_alive.dart';
@@ -51,6 +52,12 @@ Future<void> main() async {
   await player.init();
   final mpris = Mpris(player);
   unawaited(mpris.start());
+  // Linux: Trayicon (Esc versteckt das Fenster dorthin)
+  final tray = Tray(player);
+  if (Platform.isLinux) {
+    Tray.instance = tray;
+    unawaited(tray.start());
+  }
   // Android: Mediensitzung (Benachrichtigung, Medienausgabe, Tasten)
   if (Platform.isAndroid) {
     unawaited(AndroidMedia.start(player));
@@ -103,6 +110,7 @@ Future<void> main() async {
     onExitRequested: () async {
       await player.endListening();
       await mpris.stop();
+      await tray.stop();
       await systemVolume?.stop();
       return AppExitResponse.exit;
     },
@@ -146,42 +154,49 @@ class MyncApp extends StatelessWidget {
             ? LinuxDesktop.current.theme()
             : graphiteTheme(amoled: true),
         themeMode: ThemeMode.dark,
-        builder: (context, child) => GlobalShortcuts(
+        // MyncScope auch über dem Navigator: Overlays (z. B. die gezogene
+        // Zeile beim Verschieben in der Warteschlange) liegen sonst außerhalb
+        builder: (context, child) => MyncScope(
+          settings: settings,
+          library: library,
           player: player,
-          config: KeyConfig.instance!,
-          child: ListenableBuilder(
-            listenable: CompactWindow.instance,
-            builder: (context, _) {
-              final compact = CompactWindow.instance.active;
-              // Das große Fenster bleibt erhalten (Offstage), damit offene
-              // Seiten und Zustände beim Zurückschalten noch da sind.
-              return Stack(
-                // Offstage meldet 0×0 – die Größe kommt vom Fenster
-                fit: StackFit.expand,
-                children: [
-                  Offstage(offstage: compact, child: child),
-                  if (compact)
-                    Positioned.fill(
-                      child: Overlay(
-                        initialEntries: [
-                          OverlayEntry(
-                            builder: (_) => MyncScope(
-                              settings: settings,
-                              library: library,
-                              player: player,
-                              // eigener Fokus, damit Tastenkürzel ankommen
-                              child: Focus(
-                                autofocus: true,
-                                child: CompactPlayerView(player: player),
+          child: GlobalShortcuts(
+            player: player,
+            config: KeyConfig.instance!,
+            child: ListenableBuilder(
+              listenable: CompactWindow.instance,
+              builder: (context, _) {
+                final compact = CompactWindow.instance.active;
+                // Das große Fenster bleibt erhalten (Offstage), damit offene
+                // Seiten und Zustände beim Zurückschalten noch da sind.
+                return Stack(
+                  // Offstage meldet 0×0 – die Größe kommt vom Fenster
+                  fit: StackFit.expand,
+                  children: [
+                    Offstage(offstage: compact, child: child),
+                    if (compact)
+                      Positioned.fill(
+                        child: Overlay(
+                          initialEntries: [
+                            OverlayEntry(
+                              builder: (_) => MyncScope(
+                                settings: settings,
+                                library: library,
+                                player: player,
+                                // eigener Fokus, damit Tastenkürzel ankommen
+                                child: Focus(
+                                  autofocus: true,
+                                  child: CompactPlayerView(player: player),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
         home: MyncScope(

@@ -58,6 +58,15 @@ class QueuesPageState extends State<QueuesPage> {
     if (!s.remove(i)) s.add(i);
   });
 
+  /// Verschoben: die Auswahl wandert mit den Titeln mit.
+  void _move(int from, int to) {
+    final s = _selected;
+    if (s != null) {
+      setState(() => _selected = remapAfterMove(s, from, to));
+    }
+    context.player.moveItem(from, to);
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = context.player;
@@ -85,6 +94,7 @@ class QueuesPageState extends State<QueuesPage> {
                 selected: sel,
                 onEdit: _edit,
                 onToggle: _toggle,
+                onMove: _move,
               ),
             ),
             if (sel != null)
@@ -329,6 +339,21 @@ Future<void> _chooseQueue(BuildContext context, PlayerController player) =>
 
 // ─── Titel ───────────────────────────────────────────────────────────────
 
+/// Indizes in [selected] nach dem Verschieben von [from] nach [to] (Position
+/// nach dem Herausnehmen, wie `PlayQueue.move`).
+@visibleForTesting
+Set<int> remapAfterMove(Set<int> selected, int from, int to) => {
+  for (final i in selected)
+    if (i == from)
+      to
+    else if (from < i && i <= to)
+      i - 1
+    else if (to <= i && i < from)
+      i + 1
+    else
+      i,
+};
+
 class _QueueList extends StatelessWidget {
   const _QueueList({
     required this.player,
@@ -336,12 +361,14 @@ class _QueueList extends StatelessWidget {
     required this.selected,
     required this.onEdit,
     required this.onToggle,
+    required this.onMove,
   });
   final PlayerController player;
   final String query;
   final Set<int>? selected;
   final void Function(int) onEdit;
   final void Function(int) onToggle;
+  final void Function(int from, int to) onMove;
 
   bool _matches(Track? t, String path) {
     if (query.isEmpty) return true;
@@ -387,7 +414,7 @@ class _QueueList extends StatelessWidget {
       buildDefaultDragHandles: false,
       padding: const EdgeInsets.symmetric(vertical: 4),
       itemCount: q.items.length,
-      onReorderItem: player.moveItem,
+      onReorderItem: onMove,
       itemBuilder: tile,
     );
   }

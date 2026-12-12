@@ -82,8 +82,8 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 |---|---|---|
 | Equalizer | – | entfernt (nicht benötigt); Balance und ReplayGain unter „Klang“ |
 | Sleeptimer (nach Zeit mit Ausblenden, nach Titelende) | ✅ | |
-| MPRIS (Medientasten, GNOME/KDE-Mediensteuerung, `playerctl`) | ✅ | |
-| Android-Mediensitzung | ✅ | Benachrichtigung, Sperrbildschirm, Medienausgabe (auch „Wiedergabe fortsetzen“ nach Neustart), Kopfhörer-/Bluetooth-Tasten, Spulen; Wiedergabe im Hintergrund |
+| MPRIS (Medientasten, GNOME/KDE-Mediensteuerung, `playerctl`) | ✅ | „Raise“ holt das Fenster nach vorn |
+| Android-Mediensitzung | ✅ | Benachrichtigung, Sperrbildschirm, Medienausgabe (auch „Wiedergabe fortsetzen“ nach Neustart), Kopfhörer-/Bluetooth-Tasten, Spulen; Wiedergabe im Hintergrund; Benachrichtigungstöne anderer Apps machen nur kurz leiser statt zu unterbrechen, bei Anrufen Pause und danach weiter |
 | Android: nur freigegebene Ordner | ✅ | Musikordner über die Ordnerauswahl des Systems; keine Speicherberechtigung, kein „Zugriff auf alle Dateien“ |
 | Tastenkürzel | ✅ | nur am PC; greifen nicht beim Tippen in Textfeldern |
 | Logbuch | ✅ | Einstellungen → Info und Updates: Meldungen, Netzverkehr und Fehler seit dem Start, filtern, kopieren; Widgets zeigen nur kurz „lädt / erfolgreich / fehlgeschlagen“ |
@@ -91,6 +91,8 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 
 | Sicherung & Wiederherstellen | ✅ | eine `.mync-backup`-Datei: Einstellungen, Warteschlangen, Statistik, Positionen, wahlweise Kopplungen |
 | Mini-Player-Fenster | ✅ | Strg+M, klein und immer im Vordergrund (Linux; unter Wayland je nach Compositor) |
+| Trayicon (PC) | ✅ | Esc ganz oben versteckt das Fenster in den Tray statt mync zu beenden; Linksklick zeigt/versteckt, Menü: Abspielen/Pause, Nächster Titel, Stopp, mync anzeigen, Beenden; StatusNotifierItem (KDE, GNOME mit AppIndicator, waybar), sonst klassisches Trayicon (i3bar, polybar, XFCE) |
+| Nur eine Instanz (PC) | ✅ | ein weiterer Start holt das laufende mync nach vorn (auch aus dem Tray) |
 | Teil-Updates über GitHub-Releases | ✅ | Linux: nur geänderte Dateien, auf Wunsch automatisch; Android: nur geänderte Teile der APK (wie Kassenbon), Installieren bestätigt man in Android; siehe [updates.md](updates.md) |
 | Sync mit dem Handy | ✅ | siehe unten und [sync-konzept.md](sync-konzept.md) |
 
@@ -189,7 +191,7 @@ Datei und in der Befehlspalette.
 | F5 | Bibliothek neu einlesen |
 | Strg + P | Befehlspalette |
 | F1 | Tastenbelegung anzeigen |
-| Esc | Eingabefeld verlassen / Wiedergabebildschirm schließen |
+| Esc | Eingabefeld verlassen / Wiedergabebildschirm schließen / zurück; ganz oben: in den Tray |
 | Strg + M | Mini-Player ein/aus |
 | ↑ / ↓, Pos1 / Ende, Eingabe | Zeile wählen, Anfang / Ende, öffnen bzw. abspielen |
 | Umschalt + F10, Menütaste | Kontextmenü der Zeile |

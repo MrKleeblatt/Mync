@@ -4,6 +4,7 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#include <unistd.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -15,11 +16,170 @@ struct _MyApplication {
   gint saved_width;
   gint saved_height;
   gboolean mini;
+  // Trayicon für Leisten ohne StatusNotifierItem (z. B. i3bar, XEmbed);
+  // das Trayicon über D-Bus macht die Dart-Seite (lib/ui/tray.dart)
+  GtkStatusIcon* status_icon;
+  GtkWidget* tray_menu;
+  GtkWidget* tray_play_item;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-// Kanal „mync/window“: kompaktes Mini-Player-Fenster (immer im Vordergrund).
+// Fenster zeigen (auch nach dem Verstecken in den Tray) und nach vorn holen.
+static void show_window(MyApplication* self) {
+  if (self->window == nullptr) return;
+  gtk_widget_show(GTK_WIDGET(self->window));
+  gtk_window_deiconify(self->window);
+  gtk_window_present(self->window);
+}
+
+static void hide_window(MyApplication* self) {
+  if (self->window != nullptr) gtk_widget_hide(GTK_WIDGET(self->window));
+}
+
+static void toggle_window(MyApplication* self) {
+  if (self->window == nullptr) return;
+  if (gtk_widget_get_visible(GTK_WIDGET(self->window)) &&
+      gtk_window_is_active(self->window)) {
+    hide_window(self);
+  } else {
+    show_window(self);
+  }
+}
+
+// „mync“, wenn das Icon-Thema das Symbol hat und laden kann (Paket,
+// AppImage; SVG braucht librsvg), sonst nullptr – dann das PNG im Bundle.
+static const gchar* tray_icon_name() {
+  GtkIconTheme* theme = gtk_icon_theme_get_default();
+  if (theme == nullptr) return nullptr;
+  g_autoptr(GdkPixbuf) icon = gtk_icon_theme_load_icon(theme, "mync", 22, GTK_ICON_LOOKUP_FORCE_SIZE, nullptr);
+  return icon != nullptr ? "mync" : nullptr;
+}
+
+// Das Trayicon aus dem Bundle (assets/tray.png in den Flutter-Assets).
+static GdkPixbuf* tray_icon_pixbuf() {
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe == nullptr) return nullptr;
+  g_autofree gchar* dir = g_path_get_dirname(exe);
+  g_autofree gchar* path =
+      g_build_filename(dir, "data", "flutter_assets", "assets", "tray.png", nullptr);
+  return gdk_pixbuf_new_from_file(path, nullptr);
+}
+
+// Menüpunkt des XEmbed-Trayicons → Befehl an Dart („trayAction“).
+static void tray_action(MyApplication* self, const gchar* action) {
+  if (self->window_channel == nullptr) return;
+  g_autoptr(FlValue) arg = fl_value_new_string(action);
+  fl_method_channel_invoke_method(self->window_channel, "trayAction", arg,
+                                  nullptr, nullptr, nullptr);
+}
+
+static void tray_play_cb(GtkMenuItem*, gpointer user_data) {
+  tray_action(MY_APPLICATION(user_data), "play_pause");
+}
+static void tray_next_cb(GtkMenuItem*, gpointer user_data) {
+  tray_action(MY_APPLICATION(user_data), "next");
+}
+static void tray_stop_cb(GtkMenuItem*, gpointer user_data) {
+  tray_action(MY_APPLICATION(user_data), "stop");
+}
+static void tray_quit_cb(GtkMenuItem*, gpointer user_data) {
+  tray_action(MY_APPLICATION(user_data), "quit");
+}
+static void tray_show_cb(GtkMenuItem*, gpointer user_data) {
+  show_window(MY_APPLICATION(user_data));
+}
+
+static void tray_activate_cb(GtkStatusIcon*, gpointer user_data) {
+  toggle_window(MY_APPLICATION(user_data));
+}
+
+// Das Menü des XEmbed-Trayicons; einmal gebaut und behalten (zerstört man
+// es bei „deactivate“, ist der Menüpunkt weg, bevor er „activate“ meldet).
+static GtkWidget* tray_build_menu(MyApplication* self) {
+  GtkWidget* menu = gtk_menu_new();
+  GtkWidget* play = gtk_menu_item_new_with_label("Abspielen");
+  self->tray_play_item = play;
+  struct {
+    GtkWidget* item;
+    GCallback cb;
+  } items[] = {
+      {play, G_CALLBACK(tray_play_cb)},
+      {gtk_menu_item_new_with_label("Nächster Titel"), G_CALLBACK(tray_next_cb)},
+      {gtk_menu_item_new_with_label("Stopp"), G_CALLBACK(tray_stop_cb)},
+      {gtk_separator_menu_item_new(), nullptr},
+      {gtk_menu_item_new_with_label("mync anzeigen"), G_CALLBACK(tray_show_cb)},
+      {gtk_separator_menu_item_new(), nullptr},
+      {gtk_menu_item_new_with_label("Beenden"), G_CALLBACK(tray_quit_cb)},
+  };
+  for (auto& it : items) {
+    if (it.cb != nullptr) {
+      g_signal_connect(it.item, "activate", it.cb, self);
+    }
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it.item);
+  }
+  gtk_widget_show_all(menu);
+  return menu;
+}
+
+static void tray_popup_cb(GtkStatusIcon*, guint, guint, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  gtk_menu_popup_at_pointer(GTK_MENU(self->tray_menu), nullptr);
+}
+
+// Legt das XEmbed-Trayicon an (nur unter X11). Gibt zurück, ob es klappt.
+static gboolean tray_create_status_icon(MyApplication* self) {
+  if (self->status_icon != nullptr) return TRUE;
+#ifdef GDK_WINDOWING_X11
+  if (!GDK_IS_X11_DISPLAY(gdk_display_get_default())) return FALSE;
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  const gchar* icon_name = tray_icon_name();
+  g_autoptr(GdkPixbuf) pixbuf = icon_name == nullptr ? tray_icon_pixbuf() : nullptr;
+  if (icon_name != nullptr) {
+    self->status_icon = gtk_status_icon_new_from_icon_name(icon_name);
+  } else if (pixbuf != nullptr) {
+    self->status_icon = gtk_status_icon_new_from_pixbuf(pixbuf);
+  } else {
+    self->status_icon = gtk_status_icon_new_from_icon_name("audio-x-generic");
+  }
+  gtk_status_icon_set_title(self->status_icon, "mync");
+  gtk_status_icon_set_tooltip_text(self->status_icon, "mync");
+  gtk_status_icon_set_visible(self->status_icon, TRUE);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+  g_signal_connect(self->status_icon, "activate", G_CALLBACK(tray_activate_cb), self);
+  g_signal_connect(self->status_icon, "popup-menu", G_CALLBACK(tray_popup_cb), self);
+  self->tray_menu = GTK_WIDGET(g_object_ref_sink(tray_build_menu(self)));
+  return TRUE;
+#else
+  return FALSE;
+#endif
+}
+
+// Stand für das XEmbed-Trayicon: {"playing": bool, "tooltip": String}
+static void tray_update_status_icon(MyApplication* self, FlValue* args) {
+  if (self->status_icon == nullptr || args == nullptr ||
+      fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    return;
+  }
+  FlValue* playing = fl_value_lookup_string(args, "playing");
+  FlValue* tooltip = fl_value_lookup_string(args, "tooltip");
+  const gchar* label =
+      playing != nullptr && fl_value_get_type(playing) == FL_VALUE_TYPE_BOOL &&
+              fl_value_get_bool(playing)
+          ? "Pause"
+          : "Abspielen";
+  if (self->tray_play_item != nullptr) {
+    gtk_menu_item_set_label(GTK_MENU_ITEM(self->tray_play_item), label);
+  }
+  if (tooltip != nullptr && fl_value_get_type(tooltip) == FL_VALUE_TYPE_STRING) {
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_status_icon_set_tooltip_text(self->status_icon, fl_value_get_string(tooltip));
+    G_GNUC_END_IGNORE_DEPRECATIONS
+  }
+}
+
+// Kanal „mync/window“: kompaktes Mini-Player-Fenster (immer im Vordergrund),
+// Verstecken in den Tray und das XEmbed-Trayicon.
 static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
                              gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
@@ -54,6 +214,26 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
     }
 #endif
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_int(xid)));
+  } else if (g_strcmp0(name, "hide") == 0) {
+    hide_window(self);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(name, "show") == 0) {
+    show_window(self);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(name, "toggle") == 0) {
+    toggle_window(self);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(name, "iconName") == 0) {
+    // leer = nicht im Icon-Thema, Dart schickt dann das PNG als Pixmap
+    const gchar* icon_name = tray_icon_name();
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_string(icon_name != nullptr ? icon_name : "")));
+  } else if (g_strcmp0(name, "statusIcon") == 0) {
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_bool(tray_create_status_icon(self))));
+  } else if (g_strcmp0(name, "statusIconUpdate") == 0) {
+    tray_update_status_icon(self, fl_method_call_get_args(call));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -68,6 +248,12 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  // Nur eine Instanz: ein weiterer Start landet hier im laufenden mync und
+  // holt das (evtl. in den Tray versteckte) Fenster nach vorn.
+  if (self->window != nullptr) {
+    show_window(self);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -142,6 +328,29 @@ static gboolean my_application_local_command_line(GApplication* application,
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
 
+  // Ohne Session-D-Bus lässt sich die Einzelinstanz nicht prüfen – dann
+  // eben ohne, statt gar nicht zu starten.
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  if (bus == nullptr) {
+    g_application_set_flags(application, G_APPLICATION_NON_UNIQUE);
+  } else if (g_getenv("MYNC_RESTART") != nullptr) {
+    // Neustart nach einem Update: die alte Instanz beendet sich gerade.
+    // Bis zu 10 s warten, bis sie den Namen freigibt – sonst würde dieser
+    // Start nur sie aktivieren und mit ihr verschwinden.
+    const gchar* id = g_application_get_application_id(application);
+    for (int i = 0; i < 100; i++) {
+      g_autoptr(GVariant) r = g_dbus_connection_call_sync(
+          bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+          "org.freedesktop.DBus", "NameHasOwner", g_variant_new("(s)", id),
+          G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
+      gboolean owned = FALSE;
+      if (r != nullptr) g_variant_get(r, "(b)", &owned);
+      if (!owned) break;
+      usleep(100 * 1000);
+    }
+    g_unsetenv("MYNC_RESTART");
+  }
+
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
     g_warning("Failed to register: %s", error->message);
@@ -178,6 +387,11 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->status_icon);
+  if (self->tray_menu != nullptr) {
+    gtk_widget_destroy(self->tray_menu);
+    g_clear_object(&self->tray_menu);
+  }
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -199,7 +413,15 @@ MyApplication* my_application_new() {
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
+  // Nur eine Instanz pro Sitzung (über den D-Bus-Namen der Anwendungs-ID).
+  // Entwicklungsbuilds (`flutter run`) bekommen eine eigene ID, damit sie
+  // neben dem installierten mync starten.
+#ifdef NDEBUG
+  const gchar* unique_id = APPLICATION_ID;
+#else
+  const gchar* unique_id = APPLICATION_ID ".debug";
+#endif
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     "application-id", unique_id, "flags",
+                                     static_cast<GApplicationFlags>(0), nullptr));
 }

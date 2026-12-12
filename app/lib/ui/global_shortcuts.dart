@@ -12,6 +12,7 @@ import '../player/player_controller.dart';
 import 'compact_window.dart';
 import 'linux_popover.dart';
 import 'pane.dart';
+import 'tray.dart';
 
 /// Wörtlicher Tastenhinweis für Tooltips, z. B. „ (Eingabe)“ – für Tasten,
 /// die nicht zur einstellbaren Belegung gehören (etwa im LRC-Editor). Auf
@@ -308,6 +309,8 @@ class _GlobalShortcutsState extends State<GlobalShortcuts> {
         await _palette();
       case 'keymap_help':
         await _help();
+      case 'hide_window':
+        if (Tray.instance?.available ?? false) await WindowControl.hide();
       case 'quit':
         await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
     }

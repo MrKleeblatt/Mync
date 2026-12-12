@@ -27,6 +27,11 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
   /// Wegen eines Anrufs o. Ä. angehalten: danach von selbst weiter.
   bool _pausedByFocus = false;
 
+  /// Kurzer Fokusverlust (Benachrichtigungston): erst nur leiser; dauert
+  /// er länger, dann doch anhalten.
+  Timer? _duckTimer;
+  static const _duckLimit = Duration(seconds: 5);
+
   static Future<AndroidMedia?> start(PlayerController player) async {
     logInfo('Mediensitzung: starte …');
     // AudioService.init wartet auf die Verbindung zum Wiedergabedienst und
@@ -239,21 +244,43 @@ class AndroidMedia extends BaseAudioHandler with SeekHandler {
     if (call.method != 'focus') return;
     final what = call.arguments as String;
     logInfo('Audiofokus: $what');
+    if (what != 'lossTransient') {
+      _duckTimer?.cancel();
+      _duckTimer = null;
+    }
     switch (what) {
       case 'loss': // andere App spielt jetzt: anhalten
+        await player.duck(false);
         if (player.playing) await player.playPause();
-      case 'lossTransient': // z. B. Anruf: anhalten, danach weiter
-        if (player.playing) {
-          await player.playPause();
-          _pausedByFocus = true;
-        }
+      case 'lossTransientCall': // Anruf: anhalten, danach weiter
+        await player.duck(false);
+        await _pauseForFocus();
+      case 'lossTransient':
+        // meist der Ton einer Benachrichtigung, die eine App ohne Absenken
+        // abspielt: nicht unterbrechen, nur leiser – erst wenn es länger
+        // dauert (z. B. Sprachnachricht), anhalten und danach weiter
+        if (!player.playing) break;
+        await player.duck(true);
+        _duckTimer?.cancel();
+        _duckTimer = Timer(_duckLimit, () async {
+          _duckTimer = null;
+          await _pauseForFocus();
+          await player.duck(false);
+        });
       case 'gain':
+        await player.duck(false);
         if (_pausedByFocus && !player.playing) {
           _pausedByFocus = false;
           await player.playPause();
         }
       // 'duck': Android senkt die Lautstärke selbst ab
     }
+  }
+
+  Future<void> _pauseForFocus() async {
+    if (!player.playing) return;
+    await player.playPause();
+    _pausedByFocus = true;
   }
 
   /// Kopfhörer abgezogen bzw. Bluetooth getrennt: anhalten, damit es nicht

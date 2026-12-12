@@ -5,7 +5,8 @@
 
 Motiv: fünf Wellenform-Balken (Musik) in einem Ring aus zwei Pfeilbögen
 (Sync), Kupfer auf fast schwarzem Grund – passend zum Design „Graphit“.
-Ausgabe: packaging/linux/mync.svg, docs/logo.png, Android-Launcher-Icons
+Ausgabe: packaging/linux/mync.svg, docs/logo.png, Trayicon (app/assets),
+Android-Launcher-Icons
 (adaptiv + PNG), Android-Benachrichtigungssymbol, Linux-Fenstersymbol.
 """
 import math
@@ -130,6 +131,9 @@ def main():
     svg = full_svg()
     write(os.path.join(ROOT, "packaging/linux/mync.svg"), svg)
     cairosvg.svg2png(bytestring=svg.encode(), write_to=os.path.join(ROOT, "docs/logo.png"), output_width=512, output_height=512)
+    # Trayicon unter Linux (PNG lädt GTK immer, SVG nur mit librsvg)
+    os.makedirs(os.path.join(ROOT, "app/assets"), exist_ok=True)
+    cairosvg.svg2png(bytestring=svg.encode(), write_to=os.path.join(ROOT, "app/assets/tray.png"), output_width=64, output_height=64)
 
     # Android: adaptives Icon (Vordergrund im sicheren Bereich 66/108)
     write(os.path.join(RES, "drawable/ic_launcher_foreground.xml"), f'''<?xml version="1.0" encoding="utf-8"?>

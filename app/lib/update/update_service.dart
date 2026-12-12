@@ -618,7 +618,14 @@ class UpdateService extends ChangeNotifier {
     final exe = '${userRoot.path}/current/mync';
     if (!await File(exe).exists()) return;
     await beforeRestart?.call();
-    await Process.start(exe, const [], mode: ProcessStartMode.detached);
+    // MYNC_RESTART: die neue Instanz wartet, bis diese beendet ist (nur
+    // eine Instanz, siehe linux/runner/my_application.cc)
+    await Process.start(
+      exe,
+      const [],
+      mode: ProcessStartMode.detached,
+      environment: {'MYNC_RESTART': '1'},
+    );
     exit(0);
   }
 

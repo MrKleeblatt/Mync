@@ -61,6 +61,7 @@ const keyCommands = <KeyCommand>[
   KeyCommand('escape', 'Zurück / Eingabe verlassen'),
   KeyCommand('command_palette', 'Befehlspalette'),
   KeyCommand('keymap_help', 'Tastenbelegung anzeigen'),
+  KeyCommand('hide_window', 'In den Tray verstecken'),
   KeyCommand('quit', 'mync beenden', aliases: ['q', 'quit', 'q!']),
 ];
 

@@ -3,8 +3,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mync/player/linux_volume.dart';
 import 'package:mync/ui/compact_window.dart';
 import 'package:mync/ui/linux_desktop.dart';
+import 'package:mync/ui/tray.dart';
 
 void main() {
+  group('Traymenü', () {
+    test('ohne Titel: Abspielen, Nächster, Stopp, Anzeigen, Beenden', () {
+      final m = trayMenu(const TrayState(playing: false));
+      expect(m.where((i) => !i.separator).map((i) => i.action), [
+        'play_pause',
+        'next',
+        'stop',
+        'show',
+        'quit',
+      ]);
+      expect(m.first.label, 'Abspielen');
+      expect(m.map((i) => i.id).toSet().length, m.length);
+    });
+
+    test('mit Titel: Zeile oben (nicht anklickbar), Pause', () {
+      const s = TrayState(playing: true, title: 'Lied', artist: 'Band');
+      expect(s.tooltip, 'Lied – Band');
+      final m = trayMenu(s);
+      expect(m.first.label, 'Lied – Band');
+      expect(m.first.enabled, isFalse);
+      expect(m.firstWhere((i) => i.action == 'play_pause').label, 'Pause');
+      expect(const TrayState(playing: false).tooltip, 'mync');
+    });
+  });
+
   group('Systemlautstärke', () {
     test('pactl: Prozent des lautesten Kanals, stumm = 0', () {
       const vol =
