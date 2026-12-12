@@ -462,6 +462,13 @@ class PlayerController extends ChangeNotifier {
     if (!_loaded || _opening) return;
     final skipped = _userSkip; // von Hand weiter: nicht anhalten
     final q = queue;
+    if (_moving) {
+      if (pl.index == q.index) {
+        _moving = false;
+        _movingTimer?.cancel();
+      }
+      return;
+    }
     if (pl.index == q.index || pl.index < 0 || pl.index >= q.items.length) {
       return;
     }
@@ -815,6 +822,13 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  /// Stopp: anhalten und zurück an den Anfang des Titels.
+  Future<void> stop() async {
+    _cancelCrossfade();
+    if (playing) await player.pause();
+    if (_loaded) await seek(Duration.zero);
+  }
+
   Future<void> next() async {
     if (!_loaded) return;
     _cancelCrossfade();
@@ -1027,10 +1041,21 @@ class PlayerController extends ChangeNotifier {
     return out;
   }
 
+  /// Läuft gerade ein Verschieben? media_kit meldet dabei sofort die neue
+  /// Reihenfolge, aber noch mit dem alten Index – das ist kein Titelwechsel.
+  /// Erst mpvs Meldung mit dem neuen Index (oder die Zeitgrenze) beendet das.
+  bool _moving = false;
+  Timer? _movingTimer;
+
   Future<void> moveItem(int from, int to) async {
     if (from == to) return;
     queue.move(from, to);
-    if (_loaded) await player.move(from, to > from ? to + 1 : to);
+    if (_loaded) {
+      _moving = true;
+      _movingTimer?.cancel();
+      _movingTimer = Timer(const Duration(seconds: 1), () => _moving = false);
+      await player.move(from, to > from ? to + 1 : to);
+    }
     _save();
     notifyListeners();
   }
@@ -1212,7 +1237,20 @@ class PlayerController extends ChangeNotifier {
     return true;
   }
 
+  /// Gerade abgesenkt (Ton einer anderen App, siehe android_media.dart)?
+  bool _ducked = false;
+
+  /// Kurz leiser bzw. wieder normal laut, ohne die eingestellte Lautstärke
+  /// zu ändern.
+  Future<void> duck(bool on) async {
+    if (_ducked == on) return;
+    _ducked = on;
+    if (_fading) return; // die Überblendung setzt die Lautstärke selbst
+    await player.setVolume(on ? settings.volume * 0.2 : settings.volume);
+  }
+
   Future<void> setVolume(double v) async {
+    _ducked = false;
     await player.setVolume(v);
     await settings.setVolume(v);
     if (v <= 0 && playing) {

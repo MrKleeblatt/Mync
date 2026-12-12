@@ -1,8 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mync/ui/queues_page.dart' show remapAfterMove;
 import 'package:mync/library/track_sort.dart';
 import 'package:mync/player/queue.dart';
 
 void main() {
+  test('Auswahl wandert beim Verschieben mit', () {
+    // 0 1 2 3 4, 1 nach unten auf 3: 0 2 3 1 4
+    expect(remapAfterMove({1}, 1, 3), {3});
+    expect(remapAfterMove({1, 2, 4}, 1, 3), {3, 1, 4});
+    // 3 nach oben auf 1: 0 3 1 2 4
+    expect(remapAfterMove({3, 1, 0}, 3, 1), {1, 2, 0});
+    expect(remapAfterMove(<int>{}, 0, 2), <int>{});
+  });
+
   test('Sortieren: laufender Titel bleibt der laufende', () {
     final q = PlayQueue(
       id: 'q',

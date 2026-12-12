@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/mync_core.dart';
 import '../log.dart';
 import '../library/lrc.dart';
+import 'lyrics_search_dialog.dart';
 import '../library/track.dart';
 import 'global_shortcuts.dart';
 import 'scope.dart';
@@ -34,8 +35,10 @@ String _fmt(Duration d) {
       '${(cs % 100).toString().padLeft(2, '0')}';
 }
 
-/// Lyrics synchronisieren: Zeile für Zeile beim Hören einen Zeitstempel
-/// setzen (Eingabetaste), danach als `.lrc` oder in die Tags speichern.
+/// Liedtext anlegen und synchronisieren: Text aus dem Netz laden oder
+/// eingeben, dann Zeile für Zeile beim Hören einen Zeitstempel setzen
+/// (Eingabetaste), Pausen als Platzhalter. Gespeichert wird in den Tags;
+/// nur wo das Format keine Tags schreiben kann, als `.lrc` daneben.
 class LrcEditor extends StatefulWidget {
   const LrcEditor({super.key, required this.track});
   final Track track;
@@ -47,7 +50,6 @@ class LrcEditor extends StatefulWidget {
 class _LrcEditorState extends State<LrcEditor> {
   List<LrcDraftLine>? _lines;
   int _target = 0;
-  bool _toTags = false;
   bool _saving = false;
   bool _writable = true;
   OpStatus? _status;
@@ -63,11 +65,9 @@ class _LrcEditorState extends State<LrcEditor> {
 
   Future<void> _load() async {
     String? text;
-    var fromFile = false;
     final lrc = lrcPathFor(context, widget.track);
     final abs = context.library.abs(widget.track.path);
     text = await MusicFs.tryReadString(lrc);
-    if (text != null) fromFile = true;
     try {
       final tags = await readTags(abs);
       _writable = tags.writable;
@@ -78,10 +78,52 @@ class _LrcEditorState extends State<LrcEditor> {
     if (!mounted) return;
     setState(() {
       _lines = lrcDraftFrom(text);
-      _toTags = !fromFile && text != null && _writable;
       _target = _lines!.indexWhere((l) => l.time == null);
       if (_target < 0) _target = 0;
     });
+    // noch kein Liedtext: gleich im Netz nachsehen statt abtippen
+    if (_lines!.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchOnline();
+      });
+    }
+  }
+
+  Future<void> _searchOnline() async {
+    final pick = await showLyricsSearch(context, widget.track);
+    if (pick == null || !mounted) return;
+    final lines = withIntroPause(lrcDraftFrom(pick.text));
+    setState(() {
+      _lines = lines;
+      _target = lines.indexWhere((l) => l.time == null);
+      if (_target < 0) _target = 0;
+      _status = OpStatus.ok(
+        pick.synced
+            ? 'Synchronen Liedtext übernommen – Zeiten bitte prüfen'
+            : 'Liedtext übernommen – jetzt synchronisieren',
+      );
+    });
+    logInfo(
+      'Liedtext aus dem Netz übernommen (${pick.synced ? 'synchron' : 'Text'}): '
+      '${widget.track.path}',
+    );
+    _reveal();
+    _focus.requestFocus();
+  }
+
+  /// Platzhalter vor der gewählten Zeile: Hier wird nicht gesungen. Läuft
+  /// der Titel, bekommt er gleich die aktuelle Zeit (wie „Zeit setzen“).
+  void _pause() {
+    final lines = _lines ??= [];
+    setState(() {
+      final at = lines.isEmpty ? 0 : _target;
+      lines.insert(
+        at,
+        LrcDraftLine.pause(_isCurrent ? context.player.position : null),
+      );
+      _target = _isCurrent && lines.length > at + 1 ? at + 1 : at;
+    });
+    _reveal();
   }
 
   bool get _isCurrent => context.player.queue.current == widget.track.path;
@@ -203,7 +245,9 @@ class _LrcEditorState extends State<LrcEditor> {
     final lines = _lines;
     if (lines == null || i < 0 || i >= lines.length) return;
     _select(i);
-    final ctrl = TextEditingController(text: lines[i].text);
+    final ctrl = TextEditingController(
+      text: lines[i].isPause ? '♪' : lines[i].text,
+    );
     final time = lines[i].time;
     // null = abbrechen, '' = löschen, sonst neuer Text
     final result = await showDialog<String>(
@@ -248,7 +292,7 @@ class _LrcEditorState extends State<LrcEditor> {
         lines.removeAt(i);
         _target = lines.isEmpty ? 0 : _target.clamp(0, lines.length - 1);
       } else {
-        lines[i].text = result;
+        lines[i].text = result == '♪' ? '' : result;
       }
     });
     _focus.requestFocus();
@@ -256,7 +300,10 @@ class _LrcEditorState extends State<LrcEditor> {
 
   Future<void> _editText() async {
     final old = _lines ?? [];
-    final ctrl = TextEditingController(text: old.map((l) => l.text).join('\n'));
+    // Platzhalter erscheinen als „♪“ und bleiben so erhalten
+    final ctrl = TextEditingController(
+      text: old.map((l) => l.isPause ? '♪' : l.text).join('\n'),
+    );
     final text = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -295,10 +342,13 @@ class _LrcEditorState extends State<LrcEditor> {
     ];
     setState(() {
       // Zeiten bleiben je Zeilennummer erhalten
-      _lines = [
+      _lines = withIntroPause([
         for (var i = 0; i < rows.length; i++)
-          LrcDraftLine(rows[i], i < old.length ? old[i].time : null),
-      ];
+          LrcDraftLine(
+            rows[i] == '♪' ? '' : rows[i],
+            i < old.length ? old[i].time : null,
+          ),
+      ]);
       _target = _lines!.indexWhere((l) => l.time == null);
       if (_target < 0) _target = 0;
     });
@@ -320,7 +370,8 @@ class _LrcEditorState extends State<LrcEditor> {
     });
     try {
       final lrc = lrcPathFor(context, t);
-      if (_toTags) {
+      final toTags = _writable;
+      if (toTags) {
         final abs = lib.abs(t.path);
         final tags = await readTags(abs);
         await writeTags(abs, {
@@ -335,8 +386,9 @@ class _LrcEditorState extends State<LrcEditor> {
       }
       lib.lyricsChanged();
       logInfo(
-        'Lyrics gespeichert (${_toTags ? 'Tags' : '.lrc'}): ${t.path}, '
-        '${lines.where((l) => l.time != null).length} Zeilen',
+        'Liedtext gespeichert (${toTags ? 'Tags' : '.lrc, Format ohne Tags'}): '
+        '${t.path}, ${lines.where((l) => l.time != null).length} von '
+        '${lines.length} Zeilen mit Zeit',
       );
       if (mounted) Navigator.pop(context);
     } catch (e, st) {
@@ -357,6 +409,8 @@ class _LrcEditorState extends State<LrcEditor> {
         _stamp();
       case LogicalKeyboardKey.backspace:
         _back();
+      case LogicalKeyboardKey.keyP:
+        _pause();
       case LogicalKeyboardKey.arrowUp:
         _select(_target - 1);
       case LogicalKeyboardKey.arrowDown:
@@ -447,6 +501,11 @@ class _LrcEditorState extends State<LrcEditor> {
                       '$timed / ${lines.length}',
                       style: theme.textTheme.bodySmall,
                     ),
+                    IconButton(
+                      tooltip: 'Liedtext im Internet suchen',
+                      onPressed: _searchOnline,
+                      icon: const Icon(Icons.travel_explore),
+                    ),
                     if (!narrow)
                       IconButton(
                         tooltip: 'Zeile hinzufügen',
@@ -474,6 +533,12 @@ class _LrcEditorState extends State<LrcEditor> {
                               ),
                               const SizedBox(height: 16),
                               FilledButton.icon(
+                                onPressed: _searchOnline,
+                                icon: const Icon(Icons.travel_explore),
+                                label: const Text('Im Internet suchen'),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
                                 onPressed: _addLines,
                                 icon: const Icon(Icons.playlist_add),
                                 label: const Text('Zeile hinzufügen'),
@@ -521,12 +586,25 @@ class _LrcEditorState extends State<LrcEditor> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        l.text,
+                                        l.isPause ? '♪  Pause' : l.text,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: active
-                                            ? theme.textTheme.titleSmall
-                                            : theme.textTheme.bodyMedium,
+                                        style:
+                                            (active
+                                                    ? theme.textTheme.titleSmall
+                                                    : theme
+                                                          .textTheme
+                                                          .bodyMedium)
+                                                ?.copyWith(
+                                                  fontStyle: l.isPause
+                                                      ? FontStyle.italic
+                                                      : null,
+                                                  color: l.isPause
+                                                      ? theme
+                                                            .colorScheme
+                                                            .onSurfaceVariant
+                                                      : null,
+                                                ),
                                       ),
                                     ),
                                     if (active)
@@ -576,9 +654,15 @@ class _LrcEditorState extends State<LrcEditor> {
                           ),
                           const SizedBox(width: 8),
                           OutlinedButton.icon(
+                            onPressed: _pause,
+                            icon: const Icon(Icons.music_off_outlined),
+                            label: const Text('Pause'),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.outlined(
+                            tooltip: 'Zurück',
                             onPressed: lines.isEmpty ? null : _back,
                             icon: const Icon(Icons.undo),
-                            label: const Text('Zurück'),
                           ),
                         ],
                       )
@@ -589,6 +673,12 @@ class _LrcEditorState extends State<LrcEditor> {
                             : null,
                         icon: const Icon(Icons.timer_outlined),
                         label: Text('Zeit setzen${keyHint('Eingabe')}'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _pause,
+                        icon: const Icon(Icons.music_off_outlined),
+                        label: Text('Pause${keyHint('P')}'),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
@@ -608,19 +698,11 @@ class _LrcEditorState extends State<LrcEditor> {
                           label: const Text('Zeile hinzufügen'),
                         ),
                       ),
-                    SegmentedButton<bool>(
-                      segments: [
-                        const ButtonSegment(value: false, label: Text('.lrc')),
-                        ButtonSegment(
-                          value: true,
-                          enabled: _writable,
-                          label: const Text('Tags'),
-                        ),
-                      ],
-                      selected: {_toTags},
-                      onSelectionChanged: (v) =>
-                          setState(() => _toTags = v.first),
-                    ),
+                    if (!_writable)
+                      Text(
+                        'Format ohne Tags – Speichern als .lrc',
+                        style: theme.textTheme.bodySmall,
+                      ),
                   ],
                 ),
                 if (_status != null)
@@ -631,7 +713,7 @@ class _LrcEditorState extends State<LrcEditor> {
               ],
             ),
           );
-    final canSave = !_saving && timed > 0;
+    final canSave = !_saving && (lines?.isNotEmpty ?? false);
     return Focus(
       focusNode: _focus,
       autofocus: true,

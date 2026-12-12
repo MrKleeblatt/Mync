@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -18,6 +19,7 @@ import 'update_widgets.dart';
 import 'queues_page.dart';
 import 'scope.dart';
 import 'settings_page.dart';
+import 'tray.dart';
 
 class _Dest {
   const _Dest(this.label, this.icon, this.selected);
@@ -159,6 +161,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       return;
     }
     if (_index != 0) return _go(0);
+    // PC: in den Tray statt beenden (nur, wenn es ein Trayicon gibt, über
+    // das sich das Fenster zurückholen lässt)
+    if (Tray.instance?.available ?? false) {
+      unawaited(WindowControl.hide());
+      return;
+    }
     SystemNavigator.pop();
   }
 

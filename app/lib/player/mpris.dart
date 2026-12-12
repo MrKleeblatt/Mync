@@ -6,6 +6,7 @@ import 'package:dbus/dbus.dart';
 import 'player_controller.dart';
 import 'queue.dart';
 import '../core/music_fs.dart';
+import '../ui/tray.dart' show WindowControl;
 
 /// MPRIS2-Schnittstelle (D-Bus): Medientasten, Mediensteuerung von
 /// GNOME/KDE, `playerctl`, KDE Connect usw.
@@ -108,7 +109,7 @@ class _MprisObject extends DBusObject {
 
   Map<String, DBusValue> _rootProps() => {
     'CanQuit': const DBusBoolean(false),
-    'CanRaise': const DBusBoolean(false),
+    'CanRaise': const DBusBoolean(true),
     'HasTrackList': const DBusBoolean(false),
     'Identity': const DBusString('mync'),
     'DesktopEntry': const DBusString('mync'),
@@ -147,7 +148,9 @@ class _MprisObject extends DBusObject {
   @override
   Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
     if (call.interface == _root) {
-      return DBusMethodSuccessResponse(); // Raise, Quit: nicht unterstützt
+      // Raise: Fenster zeigen (auch aus dem Tray); Quit: nicht unterstützt
+      if (call.name == 'Raise') await WindowControl.show();
+      return DBusMethodSuccessResponse();
     }
     if (call.interface != _playerIf) {
       return DBusMethodErrorResponse.unknownInterface();
@@ -160,8 +163,7 @@ class _MprisObject extends DBusObject {
       case 'PlayPause':
         await c.playPause();
       case 'Stop':
-        if (c.playing) await c.playPause();
-        await c.seek(Duration.zero);
+        await c.stop();
       case 'Next':
         await c.next();
       case 'Previous':

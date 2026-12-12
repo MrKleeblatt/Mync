@@ -61,12 +61,21 @@ class MediaHelper(context: Context, private val channel: MethodChannel) :
         val what = when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> "gain"
             AudioManager.AUDIOFOCUS_LOSS -> "loss"
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "lossTransient"
+            // Anruf (Klingeln, Telefonat, VoIP) oder nur kurz, z. B. der
+            // Ton einer Benachrichtigung, den eine App ohne Absenken abspielt
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ->
+                if (inCall()) "lossTransientCall" else "lossTransient"
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "duck"
             else -> return@OnAudioFocusChangeListener
         }
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
         main.post { channel.invokeMethod("focus", what) }
+    }
+
+    private fun inCall(): Boolean = when (audio.mode) {
+        AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL,
+        AudioManager.MODE_IN_COMMUNICATION -> true
+        else -> false
     }
 
     private val noisy = object : BroadcastReceiver() {

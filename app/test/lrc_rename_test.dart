@@ -32,8 +32,8 @@ void main() {
       back[1].time,
       const Duration(minutes: 1, seconds: 2, milliseconds: 10),
     );
-    // Zeilen ohne Zeit fallen weg
-    expect(formatLrc([LrcDraftLine('x')]), '');
+    // ganz ohne Zeiten: reiner Text
+    expect(formatLrc([LrcDraftLine('x')]), 'x\n');
   });
 
   test('Umbenennen nach Muster', () {
