@@ -237,10 +237,9 @@ class _Header extends StatelessWidget {
 }
 
 Duration _total(BuildContext context, PlayerController p) {
-  final lib = context.library;
   return p.queue.items.fold(
     Duration.zero,
-    (a, path) => a + (lib.byPath(path)?.duration ?? Duration.zero),
+    (a, path) => a + (p.trackOf(path)?.duration ?? Duration.zero),
   );
 }
 
@@ -384,7 +383,6 @@ class _QueueList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final q = player.queue;
-    final lib = context.library;
     if (q.isEmpty) {
       return const Center(child: Text('Leer'));
     }
@@ -392,7 +390,7 @@ class _QueueList extends StatelessWidget {
     // Suche: nur passende Einträge, ohne Verschieben
     final shown = [
       for (var i = 0; i < q.items.length; i++)
-        if (_matches(lib.byPath(q.items[i]), q.items[i])) i,
+        if (_matches(player.trackOf(q.items[i]), q.items[i])) i,
     ];
     Widget tile(BuildContext context, int i) => _QueueTile(
       key: ValueKey('$i:${q.items[i]}'),
@@ -442,7 +440,7 @@ class _QueueTile extends StatelessWidget {
     final theme = Theme.of(context);
     final c = theme.colorScheme;
     final path = player.queue.items[index];
-    final t = context.library.byPath(path);
+    final t = player.trackOf(path);
     final current = index == player.queue.index;
     final accent = current ? c.primary : null;
     Widget cover = t == null
@@ -655,7 +653,7 @@ Future<void> _removeWithUndo(
       SnackBar(
         content: Text(
           removed.length == 1
-              ? 'Entfernt: ${context.mounted ? context.library.byPath(removed.first.$2)?.title ?? removed.first.$2 : removed.first.$2}'
+              ? 'Entfernt: ${context.mounted ? context.player.trackOf(removed.first.$2)?.title ?? removed.first.$2 : removed.first.$2}'
               : '${removed.length} Titel entfernt',
         ),
         action: hadCurrent
@@ -689,11 +687,11 @@ class _EditBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final lib = context.library;
     final time = selected.fold(
       Duration.zero,
       (a, i) =>
-          a + (lib.byPath(player.queue.items[i])?.duration ?? Duration.zero),
+          a +
+          (player.trackOf(player.queue.items[i])?.duration ?? Duration.zero),
     );
     final none = selected.isEmpty;
     Widget action(IconData icon, String label, VoidCallback? onTap) => Expanded(

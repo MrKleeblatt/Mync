@@ -9,6 +9,7 @@ import '../core/mync_core.dart';
 import '../library/library.dart';
 import '../library/lrc.dart';
 import '../library/track.dart';
+import '../player/disc.dart';
 import '../player/player_controller.dart';
 import '../player/queue.dart';
 import 'cover_art.dart';
@@ -1243,15 +1244,17 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               alignment: WrapAlignment.center,
               spacing: 4,
               children: [
-                IconButton(
-                  tooltip: 'Lyrics',
-                  isSelected: _panel == _Panel.lyrics,
-                  onPressed: () => _show(
-                    _panel == _Panel.lyrics ? _Panel.cover : _Panel.lyrics,
+                // Audio-CD: keine Datei, also weder Lyrics noch Tags
+                if (!isDiscPath(t?.path))
+                  IconButton(
+                    tooltip: 'Lyrics',
+                    isSelected: _panel == _Panel.lyrics,
+                    onPressed: () => _show(
+                      _panel == _Panel.lyrics ? _Panel.cover : _Panel.lyrics,
+                    ),
+                    icon: const Icon(Icons.lyrics_outlined),
+                    selectedIcon: const Icon(Icons.lyrics),
                   ),
-                  icon: const Icon(Icons.lyrics_outlined),
-                  selectedIcon: const Icon(Icons.lyrics),
-                ),
                 if (!player.chapters.isEmpty)
                   IconButton(
                     tooltip: 'Kapitel',
@@ -1277,7 +1280,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                         : Icons.timer_outlined,
                   ),
                 ),
-                if (t != null)
+                if (t != null && !isDiscPath(t.path))
                   Builder(
                     builder: (c) => IconButton(
                       tooltip: 'Mehr',

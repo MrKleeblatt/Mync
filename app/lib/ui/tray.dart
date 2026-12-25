@@ -22,6 +22,9 @@ class WindowControl {
     }
   }
 
+  /// Kommandozeile eines weiteren Starts (`mync --cd` …, siehe cli.dart).
+  static void Function(List<String> args)? onCommandLine;
+
   static Future<void> hide() => _call('hide');
   static Future<void> show() => _call('show');
   static Future<void> toggle() => _call('toggle');
@@ -131,6 +134,11 @@ class Tray {
     if (!Platform.isLinux) return;
     WindowControl.channel.setMethodCallHandler((call) async {
       if (call.method == 'trayAction') await run(call.arguments as String);
+      if (call.method == 'commandLine') {
+        WindowControl.onCommandLine?.call(
+          (call.arguments as List).cast<String>(),
+        );
+      }
       return null;
     });
     final icon = await _iconName();

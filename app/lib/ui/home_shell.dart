@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../keys/key_config.dart';
+import '../player/disc_watcher.dart';
 import 'app_theme.dart';
+import 'disc_page.dart';
 import 'fog_background.dart';
 import 'global_shortcuts.dart';
 import 'pane.dart';
@@ -34,6 +36,16 @@ const _dests = [
   _Dest('Statistik', Icons.insights_outlined, Icons.insights),
   _Dest('Sync', Icons.sync_alt_outlined, Icons.sync_alt),
   _Dest('Einstellungen', Icons.settings_outlined, Icons.settings),
+];
+
+/// Reiter „Audio-CD“: nur am PC und nur, solange eine CD erkannt ist.
+const _discDest = _Dest('Audio-CD', Icons.album_outlined, Icons.album);
+const _discIndex = 5;
+
+/// Die Reiter, die gerade zu sehen sind.
+List<_Dest> _shownDests() => [
+  ..._dests,
+  if (DiscWatcher.supported && DiscWatcher.instance.discs.isNotEmpty) _discDest,
 ];
 
 /// Grundgerüst: Navigation links (Desktop) bzw. unten (Handy), Wiedergabe-
@@ -82,6 +94,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     ),
     _page(3),
     _page(4),
+    if (_shownDests().length > _discIndex) _page(_discIndex),
   ];
 
   /// War die Bildschirmtastatur zuletzt offen?
@@ -92,6 +105,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _registerCommands();
+    DiscWatcher.instance.addListener(_onDiscs);
+  }
+
+  /// CD eingelegt/ausgeworfen: Reiter „Audio-CD“ ein-/ausblenden.
+  void _onDiscs() {
+    if (!mounted) return;
+    setState(() {});
+    if (_index >= _shownDests().length) _go(0);
   }
 
   /// Was die Tastenbelegung (GlobalShortcuts) von der Oberfläche braucht.
@@ -173,6 +194,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    DiscWatcher.instance.removeListener(_onDiscs);
     _pages.dispose();
     super.dispose();
   }
@@ -187,7 +209,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     ),
     2 => const StatsPage(),
     3 => const SyncPage(),
-    _ => const SettingsPage(),
+    4 => const SettingsPage(),
+    _ => const DiscPage(),
   };
 
   @override
@@ -210,6 +233,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       });
     }
     final linux = Platform.isLinux;
+    final dests = _shownDests();
     Widget body = wide
         ? (linux
               ? _FadeIn(key: ValueKey(_index), child: _page(_index))
@@ -298,6 +322,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     children: [
                       if (linux)
                         _Sidebar(
+                          dests: dests,
                           selected: _index,
                           onSelect: (i) => setState(() => _index = i),
                         )
@@ -309,7 +334,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           labelType: NavigationRailLabelType.all,
                           groupAlignment: 0, // Navigation senkrecht mittig
                           destinations: [
-                            for (final d in _dests)
+                            for (final d in dests)
                               NavigationRailDestination(
                                 icon: Tooltip(
                                   message: d.label,
@@ -353,7 +378,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     mini,
-                    _BottomTabs(selected: _index, onSelect: _go),
+                    _BottomTabs(dests: dests, selected: _index, onSelect: _go),
                   ],
                 ),
               ),
@@ -396,7 +421,12 @@ class _FadeIn extends StatelessWidget {
 /// Seitenleiste unter Linux (wie die „Orte“ in Dolphin/Nautilus): Symbol
 /// und Name nebeneinander, die Auswahl gleitet als Markierung mit.
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.selected, required this.onSelect});
+  const _Sidebar({
+    required this.dests,
+    required this.selected,
+    required this.onSelect,
+  });
+  final List<_Dest> dests;
   final int selected;
   final ValueChanged<int> onSelect;
 
@@ -455,7 +485,7 @@ class _Sidebar extends StatelessWidget {
               ),
               Column(
                 children: [
-                  for (final (i, d) in _dests.indexed)
+                  for (final (i, d) in dests.indexed)
                     Padding(
                       padding: const EdgeInsets.only(bottom: _gap),
                       child: _SidebarItem(
@@ -611,7 +641,12 @@ class _SidebarItemState extends State<_SidebarItem> {
 /// schmaler Strich in Akzentfarbe, der zum gewählten Reiter gleitet – keine
 /// Material-3-Pille, keine Beschriftung (lang drücken zeigt den Namen).
 class _BottomTabs extends StatelessWidget {
-  const _BottomTabs({required this.selected, required this.onSelect});
+  const _BottomTabs({
+    required this.dests,
+    required this.selected,
+    required this.onSelect,
+  });
+  final List<_Dest> dests;
   final int selected;
   final ValueChanged<int> onSelect;
 
@@ -622,7 +657,7 @@ class _BottomTabs extends StatelessWidget {
     final c = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, box) {
-        final w = box.maxWidth / _dests.length;
+        final w = box.maxWidth / dests.length;
         return SizedBox(
           height: height,
           child: Stack(
@@ -645,7 +680,7 @@ class _BottomTabs extends StatelessWidget {
               ),
               Row(
                 children: [
-                  for (final (i, d) in _dests.indexed)
+                  for (final (i, d) in dests.indexed)
                     Expanded(
                       child: Tooltip(
                         message: d.label,

@@ -9,6 +9,9 @@ import 'package:flutter/painting.dart';
 import '../core/mync_core.dart';
 import '../core/music_fs.dart';
 import '../log.dart';
+import '../player/disc.dart';
+import '../player/disc_info.dart';
+import '../player/disc_watcher.dart';
 import '../settings.dart';
 import 'audiobooks.dart';
 import 'track.dart';
@@ -564,8 +567,14 @@ class Library extends ChangeNotifier {
   static const _imageExt = ['jpg', 'jpeg', 'png', 'webp'];
 
   /// Pfad zu einem Coverbild für [t] (eingebettet oder `cover.jpg` im Ordner).
-  Future<String?> coverFor(Track t) =>
-      _coverCache.putIfAbsent(t.albumKey + t.folder, () => _findCover(t));
+  Future<String?> coverFor(Track t) => isDiscPath(t.path)
+      ? Future.value(_discCover(t.path)) // Audio-CD: Cover von MusicBrainz
+      : _coverCache.putIfAbsent(t.albumKey + t.folder, () => _findCover(t));
+
+  String? _discCover(String path) {
+    final toc = DiscWatcher.instance.discIn(splitDiscPath(path)!.$1);
+    return toc == null ? null : DiscInfo.instance.coverOf(toc);
+  }
 
   Future<String?> _findCover(Track t) async {
     // 1. Eingebettetes Cover (in den Cache extrahiert)

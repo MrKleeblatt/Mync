@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dbus/dbus.dart';
 
+import 'disc.dart';
 import 'player_controller.dart';
 import 'queue.dart';
 import '../core/music_fs.dart';
@@ -82,7 +83,9 @@ class _MprisObject extends DBusObject {
       if (t.album != null) m['xesam:album'] = DBusString(t.album!);
       m['xesam:albumArtist'] = DBusArray.string([t.albumArtist]);
       if (t.trackNo != null) m['xesam:trackNumber'] = DBusInt32(t.trackNo!);
-      m['xesam:url'] = DBusString(MusicFs.mediaUri(c.library.abs(t.path)));
+      m['xesam:url'] = DBusString(
+        isDiscPath(t.path) ? t.path : MusicFs.mediaUri(c.library.abs(t.path)),
+      );
       final len = c.duration > Duration.zero ? c.duration : t.duration;
       m['mpris:length'] = DBusInt64(len.inMicroseconds);
     }
@@ -113,7 +116,8 @@ class _MprisObject extends DBusObject {
     'HasTrackList': const DBusBoolean(false),
     'Identity': const DBusString('mync'),
     'DesktopEntry': const DBusString('mync'),
-    'SupportedUriSchemes': DBusArray.string(['file']),
+    // cdda: Audio-CD, z. B. „cdda:///dev/sr0#3“ ab Track 3 (siehe disc.dart)
+    'SupportedUriSchemes': DBusArray.string(['file', 'cdda']),
     'SupportedMimeTypes': DBusArray.string([
       'audio/mpeg',
       'audio/flac',
@@ -173,7 +177,19 @@ class _MprisObject extends DBusObject {
       case 'SetPosition':
         await c.seek(Duration(microseconds: call.values[1].asInt64()));
       case 'OpenUri':
-        break;
+        final uri = call.values.isEmpty ? null : call.values[0];
+        if (uri is! DBusString) {
+          return DBusMethodErrorResponse.invalidArgs();
+        }
+        // bisher nur Audio-CDs; Dateien außerhalb der Bibliothek kennt mync nicht
+        if (!isDiscPath(uri.value)) {
+          return DBusMethodErrorResponse.notSupported(
+            'Nur cdda://-Adressen (Audio-CD) werden unterstützt',
+          );
+        }
+        // nicht warten: Das Laufwerk braucht nach dem Einlegen etwas
+        unawaited(c.playDisc(uri.value));
+        await WindowControl.show();
       default:
         return DBusMethodErrorResponse.unknownMethod();
     }

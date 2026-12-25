@@ -50,6 +50,8 @@
       # jeder Merge auf master ist ein Release
       branch = "master";
       hooks = pkgs.callPackage "${project}/lib/hooks.nix" { inherit branch; };
+      # libmpv mit Audio-CD-Unterstützung wie im Nix-Paket (packaging/nix/flake.nix)
+      mpv = unstable.mpv-unwrapped.override { cddaSupport = true; };
     in
     {
       # mit Compiler aus unstable wie Flutter: CMake baut die Linux-App
@@ -60,7 +62,7 @@
           # Linux-App: GTK über pkg-config, libmpv für media_kit; aus demselben nixpkgs wie Flutter
           unstable.pkg-config
           unstable.gtk3
-          unstable.mpv-unwrapped
+          mpv
           android
         ]
         ++ (with pkgs; [
@@ -81,7 +83,7 @@
           python3
         ]);
         # media_kit lädt libmpv per dlopen
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ unstable.mpv-unwrapped ];
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ mpv ];
         ANDROID_HOME = androidHome;
         ANDROID_SDK_ROOT = androidHome;
         # das aapt2 von Maven läuft unter NixOS nicht, das aus dem SDK schon

@@ -5,10 +5,13 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'cli.dart';
 import 'keys/key_config.dart';
 import 'library/library.dart';
 import 'log.dart';
 import 'player/android_media.dart';
+import 'player/disc_info.dart';
+import 'player/disc_watcher.dart';
 import 'player/linux_volume.dart';
 import 'player/mpris.dart';
 import 'player/player_controller.dart';
@@ -39,7 +42,7 @@ void _hint(String text) => messengerKey.currentState
   ?..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(text)));
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   captureLogs();
   logInfo('mync startet (${Platform.operatingSystem})');
@@ -78,6 +81,35 @@ Future<void> main() async {
     unawaited(systemVolume.start());
   }
   if (settings.scanOnStart) unawaited(library.refresh());
+
+  // Audio-CDs erkennen (Linux): eigener Reiter, Tracks fliegen beim
+  // Auswerfen aus den Warteschlangen
+  if (DiscWatcher.supported) {
+    final discs = DiscWatcher.instance;
+    discs.onRemoved = (device) => unawaited(player.onDiscRemoved(device));
+    discs.start();
+    // Namen und Cover von MusicBrainz (abschaltbar)
+    DiscInfo.instance
+      ..init(settings)
+      ..addListener(() => library.coverVersion++);
+  }
+  // Kommandozeile: beim Start und von weiteren Starts (siehe cli.dart)
+  void runCommandLine(List<String> a) {
+    final cmd = parseCommandLine(a);
+    if (cmd == null) return;
+    logInfo('Kommandozeile: $cmd');
+    switch (cmd) {
+      case PlayDiscCommand(:final uri):
+        unawaited(
+          player.playDisc(uri).then((err) {
+            if (err != null) _hint('Audio-CD: $err');
+          }),
+        );
+    }
+  }
+
+  WindowControl.onCommandLine = runCommandLine;
+  runCommandLine(args);
 
   // Sync mit gekoppelten Geräten im Heimnetz
   final sync = SyncService(
