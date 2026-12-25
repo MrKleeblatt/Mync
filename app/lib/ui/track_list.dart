@@ -176,12 +176,16 @@ class GroupHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.cover,
+    this.actions = const [],
   });
 
   final List<Track> tracks;
   final String title;
   final String? subtitle;
   final Widget? cover;
+
+  /// Weitere Knöpfe hinter „Abspielen“, „Zufällig“ und dem Menü.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -249,6 +253,7 @@ class GroupHeader extends StatelessWidget {
                         icon: const Icon(Icons.more_horiz),
                       ),
                     ),
+                    ...actions,
                   ],
                 ),
               ],

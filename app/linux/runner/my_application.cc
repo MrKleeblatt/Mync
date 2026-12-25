@@ -4,6 +4,7 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#include <stdio.h>
 #include <unistd.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -240,6 +241,33 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond(call, response, nullptr);
 }
 
+// Aktion „command-line“: Ein weiterer Start mit Optionen (z. B. `mync --cd`)
+// reicht seine Kommandozeile über D-Bus hierher; Dart wertet sie aus
+// (lib/cli.dart).
+static void command_line_cb(GSimpleAction*, GVariant* parameter,
+                            gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window_channel == nullptr || parameter == nullptr) return;
+  g_autoptr(FlValue) args = fl_value_new_list();
+  g_autofree const gchar** strv = g_variant_get_strv(parameter, nullptr);
+  for (const gchar** a = strv; a != nullptr && *a != nullptr; a++) {
+    fl_value_append_take(args, fl_value_new_string(*a));
+  }
+  fl_method_channel_invoke_method(self->window_channel, "commandLine", args,
+                                  nullptr, nullptr, nullptr);
+}
+
+static const gchar kUsage[] =
+    "Aufruf: mync [OPTION …]\n"
+    "\n"
+    "  --cd [GERÄT]     Audio-CD abspielen (ohne GERÄT: das erste Laufwerk\n"
+    "                   mit Audio-CD, z. B. /dev/sr0)\n"
+    "  --track N        bei Track N beginnen (mit --cd)\n"
+    "  cdda://GERÄT#N   Audio-CD als Adresse, z. B. cdda:///dev/sr0#3\n"
+    "  -h, --help       diese Hilfe\n"
+    "\n"
+    "Läuft mync schon, übernimmt das laufende Programm den Befehl.\n";
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -327,6 +355,13 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  for (gchar** a = self->dart_entrypoint_arguments; *a != nullptr; a++) {
+    if (g_strcmp0(*a, "--help") == 0 || g_strcmp0(*a, "-h") == 0) {
+      fputs(kUsage, stdout);
+      *exit_status = 0;
+      return TRUE;
+    }
+  }
 
   // Ohne Session-D-Bus lässt sich die Einzelinstanz nicht prüfen – dann
   // eben ohne, statt gar nicht zu starten.
@@ -358,6 +393,19 @@ static gboolean my_application_local_command_line(GApplication* application,
     return TRUE;
   }
 
+  // mync läuft schon: Optionen dorthin weiterreichen statt nur das Fenster
+  // zu zeigen (das Fenster bleibt dann, wo es ist, z. B. im Tray)
+  if (g_application_get_is_remote(application) &&
+      g_strv_length(self->dart_entrypoint_arguments) > 0) {
+    g_action_group_activate_action(
+        G_ACTION_GROUP(application), "command-line",
+        g_variant_new_strv(self->dart_entrypoint_arguments, -1));
+    GDBusConnection* conn = g_application_get_dbus_connection(application);
+    if (conn != nullptr) g_dbus_connection_flush_sync(conn, nullptr, nullptr);
+    *exit_status = 0;
+    return TRUE;
+  }
+
   g_application_activate(application);
   *exit_status = 0;
 
@@ -366,11 +414,14 @@ static gboolean my_application_local_command_line(GApplication* application,
 
 // Implements GApplication::startup.
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
+  MyApplication* self = MY_APPLICATION(application);
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+
+  // läuft nur in der ersten Instanz; weitere Starts rufen sie über D-Bus auf
+  g_autoptr(GSimpleAction) action =
+      g_simple_action_new("command-line", G_VARIANT_TYPE_STRING_ARRAY);
+  g_signal_connect(action, "activate", G_CALLBACK(command_line_cb), self);
+  g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
 }
 
 // Implements GApplication::shutdown.

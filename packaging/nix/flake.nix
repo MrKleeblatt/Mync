@@ -16,6 +16,9 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       version = "@VERSION@";
+      # libmpv mit Audio-CD-Unterstützung (cdda://, libcdio); in nixpkgs ist
+      # sie aus. Wird dafür selbst gebaut, nicht aus dem Binär-Cache geladen.
+      mpv = pkgs.mpv-unwrapped.override { cddaSupport = true; };
     in {
       packages.${system} = {
         default = self.packages.${system}.mync;
@@ -39,9 +42,9 @@
           # werden per dlopen geladen -> in den RPATH eintragen (libmpv lädt
           # media_kit aus der Flutter-Engine heraus; dafür setzt der Wrapper
           # zusätzlich LD_LIBRARY_PATH, s. postFixup)
-          runtimeDependencies = with pkgs; [
-            libGL
-            mpv-unwrapped
+          runtimeDependencies = [
+            pkgs.libGL
+            mpv
           ];
 
           # libdartjni.so (Java-Brücke einer Abhängigkeit) braucht libjvm nur
@@ -70,7 +73,7 @@
             makeWrapper $out/opt/mync/mync $out/bin/mync \
               "''${gappsWrapperArgs[@]}" \
               --set MYNC_NO_SELF_UPDATE 1 \
-              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath [ pkgs.mpv-unwrapped pkgs.libGL ]}
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath [ mpv pkgs.libGL ]}
           '';
 
           meta = {

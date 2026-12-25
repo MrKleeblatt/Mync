@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../library/track.dart';
+import '../player/disc.dart';
 import 'cover_art.dart';
 import 'lrc_editor.dart';
 import 'menu_sheet.dart';
@@ -70,6 +71,15 @@ Future<void> showFolderMenu(BuildContext context, String folder) {
 }
 
 /// Menü beim Antippen eines Titels (Ordneransicht): zuerst Abspielen.
+/// Was mit Tracks einer Audio-CD geht.
+const discTrackActions = [
+  TrackAction.play,
+  TrackAction.shuffle,
+  TrackAction.playNext,
+  TrackAction.append,
+  TrackAction.newQueue,
+];
+
 const tapTrackActions = [TrackAction.play, ...singleTrackActions];
 
 /// Menü für einen oder mehrere Titel (einheitliches Menü, siehe
@@ -84,6 +94,13 @@ Future<void> showTrackMenu(
   String? folder,
 }) async {
   if (tracks.isEmpty) return;
+  // Tracks einer Audio-CD sind keine Dateien: nur Warteschlangen-Aktionen
+  if (tracks.any((t) => isDiscPath(t.path))) {
+    actions = [
+      for (final a in actions)
+        if (discTrackActions.contains(a)) a,
+    ];
+  }
   final one = tracks.length == 1 && title == null;
   final chosen = await showActionSheet<TrackAction>(
     context,

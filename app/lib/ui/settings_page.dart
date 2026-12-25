@@ -1,6 +1,8 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../player/disc_watcher.dart';
+
 import 'dart:io';
 
 import '../player/android_media.dart';
@@ -191,6 +193,20 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           if (Platform.isAndroid) const _BackgroundTile(),
+          // Audio-CDs gibt es nur am PC
+          if (DiscWatcher.supported) ...[
+            const _Section('Audio-CD'),
+            SwitchListTile(
+              secondary: const Icon(Icons.album_outlined),
+              title: const Text('Namen von MusicBrainz'),
+              subtitle: const Text(
+                'Titel, Interpret und Cover im Internet nachschlagen; '
+                'gesendet wird nur das Inhaltsverzeichnis der CD',
+              ),
+              value: s.musicBrainz,
+              onChanged: s.setMusicBrainz,
+            ),
+          ],
           const _Section('Darstellung'),
           SwitchListTile(
             secondary: const Icon(Icons.graphic_eq),

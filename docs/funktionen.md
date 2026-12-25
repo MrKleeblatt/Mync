@@ -43,6 +43,18 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 | Fortsetzen | ✅ | „Abspielen“ des Buchs setzt an der zuletzt gehörten Stelle fort; nach dem Ende wieder von vorn. Einzeldatei (`.m4b`) wie andere lange Dateien |
 | Statistik | ✅ | ein Eintrag je Buch; eine Hörsitzung (Pausen unter 30 min) zählt als eine Wiedergabe; Weiterschalten zählt nicht als übersprungen; nicht in Vorschlägen und nicht in „Top abspielen“ |
 
+## Audio-CD (Linux)
+| Funktion | Stand | Anmerkung |
+|---|---|---|
+| Erkennen | ✅ | Laufwerke (`/dev/sr*`) werden alle 2 s abgefragt (ioctl, weckt das Laufwerk nicht); mit eingelegter Audio-CD erscheint der Reiter „Audio-CD“ (nur PC, nicht Android), beim Auswerfen verschwindet er |
+| Reiter „Audio-CD“ | ✅ | Tracks wie ein Album: Abspielen, Zufällig, Als Nächstes/Anhängen, Auswerfen; bei mehreren Laufwerken Auswahl oben |
+| Abspielen | ✅ | direkt von der CD, ohne Kopieren (libmpv mit `cdda`): jeder Track ist ein eigener Eintrag der Warteschlange „Audio-CD“ (mpv spielt ihn als Ausschnitt des CD-Datenstroms), Wiedergabebildschirm, Medientasten, MPRIS wie bei Dateien; CD-Extra/Mixed Mode: nur die Audio-Tracks |
+| Kommandozeile | ✅ | `mync --cd [GERÄT] [--track N]` oder `mync cdda:///dev/sr0#3`; läuft mync schon, übernimmt es den Befehl (Fenster bleibt, wo es ist); `mync --help` |
+| Starten von außen | ✅ | MPRIS `OpenUri` mit `cdda://<Gerät>[#<Track>]`, z. B. `playerctl open 'cdda:///dev/sr0#3'`; holt das Fenster nach vorn |
+| Auswerfen | ✅ | Tracks der CD verschwinden aus allen Warteschlangen (leere Warteschlangen fallen weg); nach einem Neustart sind sie ebenfalls weg |
+| Namen von MusicBrainz | ✅ | Titel, Interpret, Album, Jahr und Cover über die Disc-ID (unbekannt: ähnliches Inhaltsverzeichnis, dann Hinweis „Namen prüfen“); gesendet wird nur das Inhaltsverzeichnis; Antworten und Cover im Cache. Abschaltbar in den Einstellungen („Audio-CD“) und im Reiter für jede CD einzeln, wenn die Namen nicht passen; bei mehreren Ausgaben Auswahl im Reiter (wird je CD gemerkt) |
+| Grenzen | – | ohne MusicBrainz nur „Track 1“ … (CD-Text wird nicht gelesen); kein Hörprotokoll, keine Lyrics/Tags/Analyse; keine Überblendung zwischen CD-Tracks |
+
 ## Wiedergabe & Warteschlangen
 | Funktion | Stand | Anmerkung |
 |---|---|---|
@@ -82,7 +94,7 @@ Abgleich mit dem Plan in [player-plan.md](player-plan.md).
 |---|---|---|
 | Equalizer | – | entfernt (nicht benötigt); Balance und ReplayGain unter „Klang“ |
 | Sleeptimer (nach Zeit mit Ausblenden, nach Titelende) | ✅ | |
-| MPRIS (Medientasten, GNOME/KDE-Mediensteuerung, `playerctl`) | ✅ | „Raise“ holt das Fenster nach vorn |
+| MPRIS (Medientasten, GNOME/KDE-Mediensteuerung, `playerctl`) | ✅ | „Raise“ holt das Fenster nach vorn; „OpenUri“ spielt Audio-CDs (`cdda://`) |
 | Android-Mediensitzung | ✅ | Benachrichtigung, Sperrbildschirm, Medienausgabe (auch „Wiedergabe fortsetzen“ nach Neustart), Kopfhörer-/Bluetooth-Tasten, Spulen; Wiedergabe im Hintergrund; Benachrichtigungstöne anderer Apps machen nur kurz leiser statt zu unterbrechen, bei Anrufen Pause und danach weiter |
 | Android: nur freigegebene Ordner | ✅ | Musikordner über die Ordnerauswahl des Systems; keine Speicherberechtigung, kein „Zugriff auf alle Dateien“ |
 | Tastenkürzel | ✅ | nur am PC; greifen nicht beim Tippen in Textfeldern |

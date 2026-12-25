@@ -193,6 +193,43 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Namen und Cover von Audio-CDs bei MusicBrainz nachschlagen.
+  bool get musicBrainz => _prefs.getBool('musicBrainz') ?? true;
+  Future<void> setMusicBrainz(bool v) async {
+    await _prefs.setBool('musicBrainz', v);
+    notifyListeners();
+  }
+
+  /// CDs (MusicBrainz-Disc-IDs), für die die Namen abgeschaltet sind, weil
+  /// sie nicht passen.
+  List<String> get musicBrainzOff =>
+      _prefs.getStringList('musicBrainzOff') ?? const [];
+  Future<void> setMusicBrainzOff(String discId, bool off) async {
+    final l = {...musicBrainzOff};
+    off ? l.add(discId) : l.remove(discId);
+    await _prefs.setStringList('musicBrainzOff', l.toList()..sort());
+    notifyListeners();
+  }
+
+  /// Gewählte Ausgabe (Release-ID) je CD, wenn MusicBrainz mehrere kennt.
+  String? musicBrainzChoice(String discId) {
+    for (final e in _prefs.getStringList('musicBrainzChoice') ?? const []) {
+      final eq = e.indexOf('=');
+      if (eq > 0 && e.substring(0, eq) == discId) return e.substring(eq + 1);
+    }
+    return null;
+  }
+
+  Future<void> setMusicBrainzChoice(String discId, String releaseId) async {
+    final l = <String>[
+      for (final e in _prefs.getStringList('musicBrainzChoice') ?? const [])
+        if (!e.startsWith('$discId=')) e,
+      '$discId=$releaseId',
+    ];
+    await _prefs.setStringList('musicBrainzChoice', l);
+    notifyListeners();
+  }
+
   /// Von Hand als Hörbuch markierte Ordner (relativ zum Musikordner).
   List<String> get audiobookFolders =>
       _prefs.getStringList('audiobookFolders') ?? const [];

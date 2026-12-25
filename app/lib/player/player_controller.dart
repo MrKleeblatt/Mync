@@ -10,6 +10,9 @@ import '../log.dart';
 import '../library/audiobooks.dart';
 import '../library/chapters.dart';
 import 'content_fds.dart';
+import 'disc.dart';
+import 'disc_info.dart';
+import 'disc_watcher.dart';
 import '../library/track_sort.dart';
 import '../library/library.dart';
 import '../library/track.dart';
@@ -210,7 +213,102 @@ class PlayerController extends ChangeNotifier {
 
   Track? get currentTrack {
     final p = queue.current;
-    return p == null ? null : library.byPath(p);
+    return p == null ? null : trackOf(p);
+  }
+
+  /// Titel zu einem Eintrag der Warteschlange – auch für Tracks einer
+  /// Audio-CD, die nicht in der Bibliothek stehen (siehe disc.dart).
+  Track? trackOf(String path) {
+    if (!isDiscPath(path)) return library.byPath(path);
+    final (device, number) = splitDiscPath(path)!;
+    final toc = discs.discIn(device);
+    final length = toc?.track(number)?.length;
+    // neu bauen, wenn sich Länge oder Namen (MusicBrainz) geändert haben
+    final key = (length, DiscInfo.instance.version);
+    final cached = _discTracks[path];
+    if (cached != null && cached.$1 == key) return cached.$2;
+    final t = discTrack(
+      path,
+      number: number,
+      length: length,
+      names: toc == null ? null : DiscInfo.instance.namesFor(toc, number),
+    );
+    _discTracks[path] = (key, t);
+    return t;
+  }
+
+  final Map<String, ((Duration?, int), Track)> _discTracks = {};
+
+  // ─── Audio-CD ──────────────────────────────────────────────────────────
+
+  /// Erkennung eingelegter CDs (Linux).
+  DiscWatcher get discs => DiscWatcher.instance;
+
+  /// Spielt eine Audio-CD ([uri] wie `cdda:///dev/sr0#3`, siehe disc.dart)
+  /// in der Warteschlange „Audio-CD“. null = gestartet, sonst der Grund,
+  /// warum nicht.
+  Future<String?> playDisc(String uri) async {
+    final parsed = splitDiscPath(uri);
+    if (parsed == null) return 'keine CD-Adresse: $uri';
+    final (dev, track) = parsed;
+    final device = dev.isEmpty ? discs.defaultDevice() : dev;
+    final toc = await discs.tocOf(device);
+    if (toc == null) {
+      logWarning('Audio-CD: keine Audio-CD in $device');
+      return 'keine Audio-CD in $device';
+    }
+    final start = toc.tracks.indexWhere((t) => t.number == track);
+    await playTracks(toc.paths, start: max(0, start), name: discQueueName);
+    return null;
+  }
+
+  /// Die CD in [device] ist weg (ausgeworfen oder gewechselt): ihre Tracks
+  /// aus allen Warteschlangen nehmen; leere Warteschlangen fallen weg.
+  Future<void> onDiscRemoved(String device) async {
+    bool ofDevice(String p) => isDiscPath(p) && splitDiscPath(p)!.$1 == device;
+    final current = queue;
+    if (!queues.any((q) => q.items.any(ofDevice))) return;
+    // lief eine Datei, läuft sie an derselben Stelle weiter
+    final cur = current.current;
+    final keepPlaying = playing && cur != null && !ofDevice(cur);
+    if (_loaded) current.positionMs = position.inMilliseconds;
+    final hit = _dropItems(ofDevice);
+    _discTracks.removeWhere((p, _) => ofDevice(p));
+    if (hit.contains(current) || !queues.contains(current)) {
+      _markUserSkip();
+      _loaded = false;
+      await _openQueue(play: keepPlaying);
+    }
+    _save();
+    notifyListeners();
+  }
+
+  /// Nimmt alle Einträge, für die [drop] zutrifft, aus den Warteschlangen;
+  /// der laufende Titel bleibt der laufende, wenn er bleibt. Leere
+  /// Warteschlangen fallen weg (eine bleibt immer). Gibt die geänderten
+  /// Warteschlangen zurück.
+  Set<PlayQueue> _dropItems(bool Function(String) drop) {
+    final changed = <PlayQueue>{};
+    for (final q in queues) {
+      if (!q.items.any(drop)) continue;
+      changed.add(q);
+      final cur = q.current;
+      final curDropped = cur != null && drop(cur);
+      var i = q.index;
+      // Index des laufenden Titels nach dem Entfernen
+      final before = q.items.take(i).where(drop).length;
+      q.items.removeWhere(drop);
+      i = curDropped ? min(i - before, q.items.length - 1) : i - before;
+      q.index = max(0, i);
+      if (curDropped) q.positionMs = 0;
+    }
+    final current = queue;
+    queues.removeWhere((q) => changed.contains(q) && q.isEmpty);
+    if (queues.isEmpty) {
+      queues.add(PlayQueue(id: _newId(), name: 'Warteschlange 1'));
+    }
+    _current = max(0, queues.indexOf(current));
+    return changed;
   }
 
   String? get currentPath => queue.current;
@@ -253,10 +351,13 @@ class PlayerController extends ChangeNotifier {
     for (final q in (state['queues'] as List? ?? const [])) {
       queues.add(PlayQueue.fromJson(q as Map<String, dynamic>));
     }
+    // Audio-CD nicht wiederherstellen: Sie liegt beim Start meist nicht mehr
+    // im Laufwerk, und mpv hinge beim Öffnen am leeren Laufwerk
     if (queues.isEmpty) {
       queues.add(PlayQueue(id: _newId(), name: 'Warteschlange 1'));
     }
     _current = (state['current'] as int? ?? 0).clamp(0, queues.length - 1);
+    _dropItems(isDiscPath);
     for (final e in ((state['stats'] as Map?) ?? const {}).entries) {
       stats[e.key as String] = PlayStat.fromJson(
         e.value as Map<String, dynamic>,
@@ -315,6 +416,8 @@ class PlayerController extends ChangeNotifier {
     ]);
 
     library.onRenamed = renamePaths;
+    // Namen einer CD von MusicBrainz: Anzeige, MPRIS, Tray neu
+    DiscInfo.instance.addListener(notifyListeners);
     analysis.addListener(notifyListeners);
     // Nach Scans/Tag-Änderungen: Kapitel des aktuellen Titels neu laden
     library.addListener(() {
@@ -333,13 +436,20 @@ class PlayerController extends ChangeNotifier {
   /// Android: Dateideskriptoren der Warteschlange (siehe [ContentFds]).
   final _fds = ContentFds();
 
-  String _uriOf(String rel) => MusicFs.mediaUri(library.abs(rel));
+  String _uriOf(String rel) {
+    if (!isDiscPath(rel)) return MusicFs.mediaUri(library.abs(rel));
+    // Track der CD: Ausschnitt des CD-Datenstroms (siehe disc.dart)
+    final (device, number) = splitDiscPath(rel)!;
+    final t = discs.discIn(device)?.track(number);
+    return t == null ? 'cdda://$device' : discMediaUri(device, t);
+  }
 
   /// Öffnet die Deskriptoren für [paths] im Hintergrund vor (Android).
   Future<void> _prepare(Iterable<String> paths) =>
       _fds.prepare(paths.map(_uriOf));
 
   Media _media(String rel) {
+    if (isDiscPath(rel)) return Media(_uriOf(rel));
     final start = isLong(rel) ? (resume[rel] ?? 0) : 0;
     _startUsed[rel] = start;
     if (start > 0) _debug('Start bei $start ms: $rel');
@@ -356,6 +466,8 @@ class PlayerController extends ChangeNotifier {
 
   /// Lange Datei (Hörbuch, Podcast …): Position wird je Datei gemerkt.
   bool isLong(String rel) {
+    // CD: Position je Datei gibt es nicht, die CD kann gewechselt werden
+    if (isDiscPath(rel)) return false;
     // Hörbuch aus mehreren Dateien: Stelle je Buch (bookAt), nicht je Datei –
     // sonst begänne ein früher angehörtes Kapitel mittendrin
     if (library.bookOf(rel)?.multiFile ?? false) return false;
@@ -419,6 +531,17 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       await _prepare(q.items);
       final tPrep = sw.elapsedMilliseconds;
+      // media_kit übergibt die Warteschlange als Playlist-Datei, und daraus
+      // lädt mpv „unsichere“ Protokolle wie edl:// und cdda:// nicht. Die
+      // Liste schreibt mync selbst aus der eigenen Warteschlange, erlaubt
+      // wird es aber nur, solange eine Audio-CD darin steht.
+      final native = player.platform;
+      if (native is NativePlayer) {
+        await native.setProperty(
+          'load-unsafe-playlists',
+          q.items.any(isDiscPath) ? 'yes' : 'no',
+        );
+      }
       await player.open(
         Playlist(q.items.map(_media).toList(), index: q.index),
         play: false,
@@ -623,7 +746,7 @@ class PlayerController extends ChangeNotifier {
     final path = _loaded ? queue.current : null;
     final cur = _session;
     if (cur != null && cur.path != path) _endSession(byUser: _userSkip);
-    if (path != null && _session == null && playing) {
+    if (path != null && _session == null && playing && !isDiscPath(path)) {
       final t = library.byPath(path);
       _session = ListeningSession(
         path: path,
@@ -735,6 +858,7 @@ class PlayerController extends ChangeNotifier {
         if (i >= 0) (start, resumeMs) = (i, ms);
       }
     }
+    if (isDiscPath(paths.first)) name ??= discQueueName;
     final same = queues.indexWhere((q) => listEquals(q.items, paths));
     if (same >= 0) {
       _current = same;
@@ -1337,7 +1461,7 @@ class PlayerController extends ChangeNotifier {
     final q = queue;
     for (final (i, prio) in [(q.index, true), (q.nextIndex(), false)]) {
       if (i == null || i < 0 || i >= q.items.length) continue;
-      final t = library.byPath(q.items[i]);
+      final t = library.byPath(q.items[i]); // CD-Tracks: keine Analyse
       if (t == null) continue;
       unawaited(
         analysis.request(
@@ -1463,6 +1587,8 @@ class PlayerController extends ChangeNotifier {
     if (n == null || cur == null || n == q.index) return;
     final next = q.items[n];
     if (isLong(cur) || isLong(next)) return;
+    // CD: lückenlos wie die CD selbst (die Blende öffnet nur Dateien)
+    if (isDiscPath(cur) || isDiscPath(next)) return;
     if (settings.crossfadeSkipAlbum && _sameAlbum(cur, next)) return;
     unawaited(_startCrossfade(next, remaining));
   }
